@@ -96,7 +96,7 @@ def registrar_saida_aplicativo(
     registro.mensagem_id_waha = mensagem_id
     ack = payload.get("ack")
     confirmacao = ACKS.get(ack) if type(ack) is int else None
-    if (confirmacao and payload.get("ackName", confirmacao[0]) == confirmacao[0]
+    if (confirmacao and payload.get("ackName") in (None, confirmacao[0])
             and (registro.status_envio is None or registro.status_envio in confirmacao[2])):
         registro.status_envio = confirmacao[1]
     registro.conexao_canal_id = conexao.id

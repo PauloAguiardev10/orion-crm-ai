@@ -81,6 +81,8 @@ function Central({auth}:{auth:Auth}) {
   const [lista,setLista]=useState<Chat[]>([]);
   const [mensagens,setMensagens]=useState<Mensagem[]>([]);
   const [anteriores,setAnteriores]=useState<Mensagem[]>([]);
+  const primeiraPaginada=anteriores[0]?.id;
+  const ultimaPaginada=anteriores[anteriores.length-1]?.id;
   const [online,setOnline]=useState(false);
   const [erro,setErro]=useState("");
   const [fuso,setFuso]=useState("America/Sao_Paulo");
@@ -165,13 +167,20 @@ function Central({auth}:{auth:Auth}) {
     const acompanhar=async()=>{
       while(ativo&&!expirou){
         try {
-          const resposta=await request(auth,`/eventos${selecionada?`?conversa_id=${selecionada}`:""}`,{signal:abortar.signal});
+          const parametros=new URLSearchParams();
+          if(selecionada) parametros.set("conversa_id",String(selecionada));
+          if(primeiraPaginada&&ultimaPaginada){
+            parametros.set("primeira_id",String(primeiraPaginada));
+            parametros.set("ultima_id",String(ultimaPaginada));
+          }
+          const resposta=await request(auth,"/eventos?"+parametros,{signal:abortar.signal});
           if(!ativo) return;
           setOnline(true); espera=600;
           await consumir(resposta,(tipo, bruto)=>{
             if(!ativo) return;
             if(tipo==="sessao"){expirou=true; setLista([]); setMensagens([]); setAnteriores([]); setErro("Sessão expirada. Entre novamente."); return;}
-            const dados=JSON.parse(bruto) as {conversas?:Delta<Chat>;mensagens?:Delta<Mensagem>|null};
+            const dados=JSON.parse(bruto) as {conversas?:Delta<Chat>;mensagens?:Delta<Mensagem>|null;
+              estados_paginados?:Delta<Pick<Mensagem,"id"|"status_envio"|"status_processamento">>};
             if(dados.conversas) setLista(a=>aplicar(a,dados.conversas!));
             if(dados.mensagens){
               const el=historico.current;
@@ -182,6 +191,14 @@ function Central({auth}:{auth:Auth}) {
               setMensagens(a=>aplicar(a,dados.mensagens!));
             }
             else if(dados.mensagens===null){setMensagens([]);setAnteriores([]);}
+            if(dados.estados_paginados){
+              const atualizadas=new Map(dados.estados_paginados.alteradas.map(m=>[m.id,m]));
+              const removidas=new Set(dados.estados_paginados.removidas);
+              setAnteriores(a=>a.filter(m=>!removidas.has(m.id)).map(m=>{
+                const estado=atualizadas.get(m.id);
+                return estado?{...m,...estado}:m;
+              }));
+            }
           });
         } catch(e) {if(ativo && e instanceof ErroApi && [401,403].includes(e.status)){expirou=true;setLista([]);setMensagens([]);setAnteriores([]);setErro("Sessão expirada. Entre novamente.");}}
         if(!ativo||expirou) break;
@@ -193,7 +210,7 @@ function Central({auth}:{auth:Auth}) {
     };
     void acompanhar();
     return ()=>{ativo=false;abortar.abort();clearTimeout(timer);};
-  },[auth,selecionada]);
+  },[auth,selecionada,primeiraPaginada,ultimaPaginada]);
   useLayoutEffect(()=>{
     const el=historico.current;
     if(!el||!selecionada||!mensagensVisiveis.length) return;

@@ -1511,9 +1511,14 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
                     "motivo": "saida_automatica_registrada",
                 }
 
+            saida_sem_source = (
+                "source" not in mensagem and conexao.gerenciada_crm and not conexao.sofia_institucional
+                and id_individual_waha(mensagem_id) is not None
+                and chat_canonico(chat_no_id_mensagem(mensagem_id, True)) == dados_saida["destinatario"]
+            )
             if (
-                autenticado is True and evento == "message.any"
-                and mensagem.get("source") == "app"
+                autenticado is True
+                and (saida_sem_source or (evento == "message.any" and mensagem.get("source") == "app"))
                 and mensagem_id and len(mensagem_id) <= 180
                 and not conexao.operacao_suspensa
             ):
@@ -1528,7 +1533,8 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
                     registrar_ack_waha(db_saida, {"session": conexao.sessao_waha, "payload": mensagem})
                     db_saida.commit()
                     return {"status": "ignorado", "motivo": "saida_automatica_registrada"}
-                protegida = proteger_followup_de_saida_manual(
+                # Sem source, ainda pode ser eco de um envio em andamento.
+                protegida = not saida_sem_source and proteger_followup_de_saida_manual(
                     db_saida, conexao=conexao,
                     destinatario=dados_saida["destinatario"], mensagem_id=mensagem_id,
                 )
@@ -1740,6 +1746,21 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
         sessao,
         empresa_id,
     )
+    chave = dados_internos.get("key")
+    if (not telefone_real and autenticado is True and mensagem.get("fromMe") is False
+            and chat_id.endswith("@lid") and isinstance(chave, dict)
+            and id_individual_waha(mensagem_id) is not None
+            and chave.get("fromMe") is False and chave.get("remoteJid") == chat_id
+            and chave.get("id") == id_individual_waha(mensagem_id)):
+        alternativo = chat_canonico(chave.get("remoteJidAlt"))
+        if isinstance(alternativo, str) and alternativo.endswith("@c.us"):
+            with SessionLocal() as db_entrada:
+                comercial = db_entrada.query(ConexaoCanal.id).filter_by(
+                    id=conexao_id, empresa_id=empresa_id, gerenciada_crm=True,
+                    sofia_institucional=False, sofia_ativa=False,
+                ).first()
+            if comercial:
+                telefone_real = telefone_confirmado_waha(alternativo)
 
     # Metadados de anuncio, quando fornecidos pelo WAHA.
     # Ainda nao representam campanha comprovada.

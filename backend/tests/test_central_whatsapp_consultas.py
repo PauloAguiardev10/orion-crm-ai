@@ -260,6 +260,123 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
         )).scalar_one()
         self.assertEqual(pendentes, 0)
 
+    def test_saida_sem_source_reconcilia_eco_anterior_a_resposta_http(self):
+        import main
+        from app.services.central_whatsapp_resultado import registrar_resultado_envio_central
+
+        conexao = self.db.get(ConexaoCanal, self.compartilhada)
+        conexao.gerenciada_crm = True
+        conexao.sofia_institucional = False
+        conversa = self.db.get(Conversa, self.atribuida)
+        conversa.identificador = "900000000000001@lid"
+        individual = uuid4().hex
+        composto = f"true_{conversa.identificador}_{individual}"
+        local = self.criar(Mensagem(
+            empresa_id=self.empresa, conversa_id=conversa.id, conexao_canal_id=conexao.id,
+            especialista_id=conversa.especialista_id, sessao_waha=conexao.sessao_waha,
+            remetente="humano", from_me=True, texto="Mesmo texto", status_processamento="processando",
+        ))
+        evento = {"event": "message.any", "session": conexao.sessao_waha, "payload": {
+            "id": composto, "from": conversa.identificador, "fromMe": True, "body": "Mesmo texto",
+        }}
+        bind = self.db.get_bind()
+        with patch.object(main, "SessionLocal", side_effect=lambda: Session(
+                bind=bind, join_transaction_mode="create_savepoint")):
+            self.assertEqual(main.processar_webhook_waha(evento, True)["motivo"], "saida_aplicativo_registrada")
+        self.assertEqual(registrar_ack_waha(self.db, {"session": conexao.sessao_waha, "payload": {
+            "id": composto, "fromMe": True, "ack": 3, "ackName": None,
+        }}), "ack_registrado")
+        self.assertTrue(registrar_resultado_envio_central(
+            self.db, empresa_id=self.empresa, conversa_id=conversa.id, mensagem_id=local.id,
+            especialista_id=conversa.especialista_id, sessao_waha=conexao.sessao_waha,
+            mensagem_id_waha=individual, status_envio="aceito_waha",
+        ))
+        self.db.commit()
+        resposta = self.historico(conversa.id, self.vendedor).json()
+        self.assertEqual([(m["id"], m["status_envio"]) for m in resposta], [(local.id, "lida_waha")])
+
+    def test_estados_paginados_respeitam_o_escopo_das_ancoras(self):
+        from app.services.central_whatsapp_consultas import listar_estados_paginados
+
+        antiga = self.criar(Mensagem(empresa_id=self.empresa, conversa_id=self.atribuida,
+                                     remetente="humano", from_me=True, status_envio="lida_waha"))
+        externa = self.criar(Mensagem(empresa_id=self.outra_empresa, conversa_id=self.fora,
+                                      remetente="humano", from_me=True))
+        identidade = {"empresa_id": self.empresa, "usuario_id": self.vendedor, "nivel": "vendedor"}
+        def consultar(ultima_id):
+            return listar_estados_paginados(self.db, identidade=identidade, conversa_id=self.atribuida,
+                                           primeira_id=antiga.id, ultima_id=ultima_id)
+        self.assertEqual(consultar(antiga.id), [{
+            "id": antiga.id, "status_envio": "lida_waha", "status_processamento": antiga.status_processamento,
+        }])
+        self.assertEqual(consultar(externa.id), [])
+
+    def test_webhook_sem_source_concorre_com_resultado_http(self):
+        import main
+        from app.services.central_whatsapp_resultado import registrar_resultado_envio_central
+
+        sessao = f"eco-concorrente-{uuid4().hex}"
+        lid, individual = "900000000000002@lid", uuid4().hex
+        with Session(self.engine) as db, db.begin():
+            empresa = Empresa(slug=sessao, nome=sessao, tipo="cliente",
+                              status_financeiro="em_dia", bloqueio_automatico=True)
+            db.add(empresa)
+            db.flush()
+            empresa_id = empresa.id
+            conexao = ConexaoCanal(empresa_id=empresa_id, sessao_waha=sessao, canal="whatsapp",
+                                  provedor="waha", gerenciada_crm=True, sofia_ativa=False)
+            db.add(conexao)
+            db.flush()
+            conversa = Conversa(empresa_id=empresa_id, conexao_canal_id=conexao.id,
+                                canal="whatsapp", identificador=lid)
+            db.add(conversa)
+            db.flush()
+            conversa_id = conversa.id
+            local = Mensagem(empresa_id=empresa_id, conversa_id=conversa_id, conexao_canal_id=conexao.id,
+                             sessao_waha=sessao, remetente="humano", from_me=True,
+                             texto="Texto fictício", status_processamento="processando")
+            db.add(local)
+            db.flush()
+            local_id = local.id
+
+        def limpar():
+            with Session(self.engine) as db, db.begin():
+                for modelo in (Mensagem, Conversa, ConexaoCanal, Empresa):
+                    db.query(modelo).filter(
+                        (Empresa.id if modelo is Empresa else modelo.empresa_id) == empresa_id,
+                    ).delete()
+
+        self.addCleanup(limpar)
+        inicio = Barrier(2, timeout=10)
+
+        def webhook():
+            inicio.wait()
+            return main.processar_webhook_waha({"event": "message.any", "session": sessao, "payload": {
+                "id": f"true_{lid}_{individual}", "fromMe": True, "body": "Texto fictício",
+            }}, True)
+
+        def resposta_http():
+            with Session(self.engine) as db, db.begin():
+                inicio.wait()
+                return registrar_resultado_envio_central(
+                    db, empresa_id=empresa_id, conversa_id=conversa_id, mensagem_id=local_id,
+                    especialista_id=None, sessao_waha=sessao,
+                    mensagem_id_waha=individual, status_envio="aceito_waha",
+                )
+
+        with patch.object(main, "SessionLocal", side_effect=lambda: Session(self.engine)):
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                eco, resposta = workers.submit(webhook), workers.submit(resposta_http)
+                self.assertIn(eco.result(timeout=15)["motivo"],
+                              ("saida_aplicativo_registrada", "saida_automatica_registrada"))
+                self.assertTrue(resposta.result(timeout=15))
+        with Session(self.engine) as db:
+            visiveis = db.query(Mensagem.id).filter(
+                Mensagem.conversa_id == conversa_id,
+                Mensagem.central_eventos["duplicada_de"].as_string().is_(None),
+            ).all()
+            self.assertEqual(visiveis, [(local_id,)])
+
     def test_reconcilia_historico_e_ack_com_id_individual_preservando_vendedor(self):
         from app.services.central_whatsapp_historico_noweb import sincronizar_conversa_noweb
         from app.services.central_whatsapp_resultado import registrar_resultado_envio_central
@@ -1033,7 +1150,7 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
         self.assertEqual(ack(3, "DEVICE"), "ack_invalido")
         self.assertEqual(ack(3, "READ", sessao_evento=outra_sessao), "ack_pendente")
         for numero, nome, estado in (
-            (1, "SERVER", "enviada_waha"), (2, "DEVICE", "entregue_waha"), (3, "READ", "lida_waha"),
+            (1, "SERVER", "enviada_waha"), (2, "DEVICE", "entregue_waha"), (3, None, "lida_waha"),
         ):
             self.assertEqual(ack(numero, nome), "ack_registrado")
             self.db.refresh(registro)

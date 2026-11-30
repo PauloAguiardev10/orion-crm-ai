@@ -117,6 +117,22 @@ test("SSE atualiza confirmações sem inserir outra mensagem",async({page,reques
   await expect(central.getByText("Mensagem fictícia 4 para validar a rolagem.",{exact:true})).toHaveCount(1);
 });
 
+test("SSE atualiza a mensagem paginada e inclui um novo cliente @lid sem recarregar",async({page,request})=>{
+  await page.goto("/");
+  const central=page.frameLocator("iframe");
+  await central.getByRole("button",{name:/Ana Martins/}).click();
+  const fluxo=page.waitForResponse(r=>r.url().includes("primeira_id=200")&&r.ok());
+  await central.getByRole("button",{name:"Carregar mensagens anteriores"}).click();
+  await fluxo;
+  const bolha=central.locator(".linha-mensagem").filter({hasText:"Saída antiga paginada"});
+  await expect(bolha.getByRole("img",{name:"Aceita pela WAHA"})).toBeVisible();
+  expect(await (await request.post("/__confirmar-antiga")).text()).toBe("1");
+  await expect(bolha.getByRole("img",{name:"Visualizada"})).toBeVisible();
+  await expect(bolha).toHaveCount(1);
+  await request.post("/__novo-cliente");
+  await expect(central.getByRole("button",{name:/Cliente LID fictício/})).toHaveCount(1);
+});
+
 test("atividade SSE sobe conversa com mídia sem perder o rascunho",async({page,request})=>{
   await page.goto("/");
   const central=page.frameLocator("iframe");

@@ -66,7 +66,7 @@ def registrar_ack_waha(db, evento):
     if type(ack) is not int or ack not in ACKS:
         return "ack_sem_transicao"
     nome, _, _ = ACKS[ack]
-    if "ackName" in dados and dados["ackName"] != nome:
+    if dados.get("ackName") not in (None, nome):
         return "ack_invalido"
     conexao, motivo = localizar_conexao_waha(db, sessao)
     if conexao is None:

@@ -8,11 +8,11 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 
 from app.database.database import SessionLocal
-from app.services.central_whatsapp_consultas import listar_conversas, listar_historico
+from app.services.central_whatsapp_consultas import listar_conversas, listar_estados_paginados, listar_historico
 from app.services.followup_identidade_api import identificar_usuario_api
 
 
-def snapshot(token, empresa_id, conversa_id, autorizar):
+def snapshot(token, empresa_id, conversa_id, autorizar, intervalo=None):
     with SessionLocal() as db:
         identidade, _ = identificar_usuario_api(db, token=token)
         if identidade is None:
@@ -23,7 +23,13 @@ def snapshot(token, empresa_id, conversa_id, autorizar):
         mensagens = listar_historico(
             db, identidade=identidade, conversa_id=conversa_id, limite=100, deslocamento=0,
         ) if conversa_id is not None else None
-        return jsonable_encoder({"conversas": lista, "mensagens": mensagens})
+        dados = {"conversas": lista, "mensagens": mensagens}
+        if intervalo is not None:
+            dados["estados_paginados"] = listar_estados_paginados(
+                db, identidade=identidade, conversa_id=conversa_id,
+                primeira_id=intervalo[0], ultima_id=intervalo[1],
+            ) if mensagens is not None else []
+        return jsonable_encoder(dados)
 
 
 def delta(anterior, atual):
@@ -40,14 +46,14 @@ def delta(anterior, atual):
     }
 
 
-async def transmitir(request, token, empresa_id, conversa_id, autorizar, anterior):
+async def transmitir(request, token, empresa_id, conversa_id, autorizar, anterior, intervalo=None):
     yield "event: dados\ndata: " + json.dumps({k: delta(None, v) for k, v in anterior.items()}) + "\n\n"
     for _ in range(100):
         await asyncio.sleep(3)
         if await request.is_disconnected():
             return
         try:
-            atual = await run_in_threadpool(snapshot, token, empresa_id, conversa_id, autorizar)
+            atual = await run_in_threadpool(snapshot, token, empresa_id, conversa_id, autorizar, intervalo)
         except HTTPException:
             yield "event: sessao\ndata: {}\n\n"
             return

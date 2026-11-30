@@ -569,14 +569,18 @@ class FollowupAutomaticoTest(unittest.TestCase):
             db.commit()
 
         chave = "hmac-ficticio-fase5"
-        mensagem_id = str(uuid4())
-        corpo = json.dumps({
+        individual = uuid4().hex
+        lid = "900000000000001@lid"
+        mensagem_id = f"false_{lid}_{individual}"
+        evento = {
             "event": "message", "session": sessao,
-            "payload": {"id": mensagem_id, "from": "5511999999999@c.us", "fromMe": False, "body": "Mensagem simulada"},
-        }).encode()
-        headers = {
-            "Content-Type": "application/json", "X-Webhook-Hmac-Algorithm": "sha512",
-            "X-Webhook-Hmac": hmac.new(chave.encode(), corpo, hashlib.sha512).hexdigest(),
+            "payload": {
+                "id": mensagem_id, "from": lid, "fromMe": False, "body": "Mensagem simulada",
+                "_data": {"pushName": "Contato fictício", "key": {
+                    "id": individual, "fromMe": False, "remoteJid": lid,
+                    "remoteJidAlt": "5511999999999@s.whatsapp.net",
+                }},
+            },
         }
         with (
             patch.dict(os.environ, {"WAHA_WEBHOOK_HMAC_KEY": chave}),
@@ -588,14 +592,21 @@ class FollowupAutomaticoTest(unittest.TestCase):
             patch("requests.sessions.Session.request", side_effect=AssertionError("Rede proibida")),
             TestClient(main.app) as client,
         ):
-            resposta = client.post("/webhook/waha", content=corpo, headers=headers)
-            self.assertEqual(resposta.json()["status"], "processado", resposta.text)
+            for tipo, esperado in (("message", "processado"), ("message.any", "ignorado")):
+                corpo = json.dumps({**evento, "event": tipo}).encode()
+                resposta = client.post("/webhook/waha", content=corpo, headers={
+                    "Content-Type": "application/json", "X-Webhook-Hmac-Algorithm": "sha512",
+                    "X-Webhook-Hmac": hmac.new(chave.encode(), corpo, hashlib.sha512).hexdigest(),
+                })
+                self.assertEqual(resposta.json()["status"], esperado, resposta.text)
             sofia.assert_not_called()
 
         with self.sessoes() as db:
             registro = db.query(Mensagem).filter_by(empresa_id=self.empresa, mensagem_id_externo=mensagem_id).one()
             conversa = db.get(Conversa, registro.conversa_id)
             self.assertEqual((conversa.conexao_canal_id, conversa.status_atendimento), (conexao_id, "aguardando_humano"))
+            self.assertEqual((conversa.identificador, conversa.telefone, conversa.nome),
+                             (lid, "5511999999999", "Contato fictício"))
             db.get(ConexaoCanal, conexao_id).operacao_suspensa = True
             db.flush()
             self.assertEqual(resolver_sessao_waha_conversa(

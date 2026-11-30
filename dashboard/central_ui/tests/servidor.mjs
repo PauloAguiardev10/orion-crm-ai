@@ -2,6 +2,11 @@
 import { readFile } from "node:fs/promises";
 
 const listeners = new Set();
+const paginados = new Set();
+const antiga = {id:200,texto:"Saída antiga paginada",criado_em:"2026-11-28T12:00:00Z",
+  from_me:true,remetente:"humano",status_envio:"aceito_waha",status_processamento:"concluida"};
+const novoCliente = {id:201,nome:"Cliente LID fictício",identificador:"900000000000001@lid",
+  ultima_mensagem:"Primeira mensagem fictícia",ultima_mensagem_em:"2026-11-29T15:00:00Z"};
 const ana = {id:1,nome:"Ana Martins",identificador:"5511999999999@c.us",telefone:"5511999999999",ultima_mensagem:"Pode me mandar os detalhes?",ultima_mensagem_em:"2026-11-29T12:00:00Z",pode_assumir:true,status_atendimento:"aguardando_humano",nao_lidas:2,ultima_recebida_id:2};
 const bruno = {id:2,nome:"Bruno Lima",identificador:"5511888888888@c.us",ultima_mensagem:"Obrigado pelo retorno",ultima_mensagem_em:"2026-11-29T11:00:00Z",pode_assumir:true};
 const mensagens = Array.from({length:36},(_,i)=>({id:i+1,texto:"Mensagem fictícia "+(i+1)+" para validar a rolagem.", criado_em:"2026-11-29T12:00:00Z", from_me:i%2===1, remetente:i%2===0?"cliente":"humano"}));
@@ -36,6 +41,15 @@ createServer(async (req,res)=>{
   if(pathname==="/__confirmar-envio"){
     const confirmada={...mensagens[3],status_envio:url.searchParams.get("estado")||"lida_waha"};
     for(const cliente of listeners) evento(cliente,{mensagens:delta([confirmada],mensagens.map(m=>m.id))});
+    return res.end();
+  }
+  if(pathname==="/__confirmar-antiga"){
+    const estado={id:antiga.id,status_envio:"lida_waha",status_processamento:"concluida"};
+    for(const cliente of paginados) evento(cliente,{estados_paginados:delta([estado])});
+    return res.end(String(paginados.size));
+  }
+  if(pathname==="/__novo-cliente"){
+    for(const cliente of listeners) evento(cliente,{conversas:delta([novoCliente],[201,1,2])});
     return res.end();
   }
   if(pathname==="/__atividade"){
@@ -74,11 +88,14 @@ createServer(async (req,res)=>{
   if(pathname.endsWith("/eventos")){
     const chat=url.searchParams.get("conversa_id");
     res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-store"});
-    listeners.add(res);res.on("close",()=>listeners.delete(res));
+    listeners.add(res);
+    if(chat==="1"&&url.searchParams.get("primeira_id")==="200"&&url.searchParams.get("ultima_id")==="200") paginados.add(res);
+    res.on("close",()=>{listeners.delete(res);paginados.delete(res);});
     evento(res,{conversas:delta([ana,bruno]),mensagens:chat?delta(chat==="1"?mensagens:[]):null});
     return;
   }
   res.setHeader("Content-Type","application/json");
+  if(pathname.endsWith("/conversas/1/mensagens")&&url.searchParams.has("antes_id")) return res.end(JSON.stringify([antiga]));
   if(pathname.endsWith("/conversas/iniciar")) return res.end(JSON.stringify([{id:1,nome:"Comercial"}]));
   if(pathname.endsWith("/contexto-ui")) return res.end(JSON.stringify({timezone:"America/Fortaleza"}));
   if(pathname.endsWith("/detalhes")) return res.end(JSON.stringify({telefone:"5511999999999",empresa_cliente:"Empresa fictícia",temperatura:"Morna",resumo_vendedor:"Solicitou detalhes da proposta.",followup_status:"Pendente"}));

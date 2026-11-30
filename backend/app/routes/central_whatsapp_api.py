@@ -560,15 +560,18 @@ def consultar_contexto_ui(
 def acompanhar_central(
     request: Request, empresa_id: int | None = Query(None, gt=0),
     conversa_id: int | None = Query(None, gt=0), credenciais=Depends(bearer),
+    primeira_id: int | None = Query(None, gt=0), ultima_id: int | None = Query(None, gt=0),
 ):
     from app.services.central_whatsapp_eventos import snapshot, transmitir
 
     if credenciais is None or credenciais.scheme.lower() != "bearer":
         raise HTTPException(401, "autenticacao_obrigatoria")
     token = credenciais.credentials
-    inicial = snapshot(token, empresa_id, conversa_id, _autorizar_eventos)
+    intervalo = (primeira_id, ultima_id) if conversa_id and primeira_id and ultima_id else None
+    argumentos = (token, empresa_id, conversa_id, _autorizar_eventos)
+    inicial = snapshot(*argumentos, intervalo) if intervalo else snapshot(*argumentos)
     return StreamingResponse(
-        transmitir(request, token, empresa_id, conversa_id, _autorizar_eventos, inicial),
+        transmitir(request, *argumentos, inicial, intervalo),
         media_type="text/event-stream",
         headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
     )

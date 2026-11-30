@@ -175,6 +175,29 @@ def listar_historico(
     return [dict(linha) for linha in linhas if linha["id"] is not None]
 
 
+def listar_estados_paginados(db, *, identidade, conversa_id, primeira_id, ultima_id):
+    consulta = text(f"""
+        SELECT m.id, m.status_envio, m.status_processamento
+        {VINCULOS_CONVERSA}
+        JOIN mensagens m ON m.conversa_id = c.id
+        {PERMISSAO_CONVERSA}
+          AND c.id = :conversa_id AND {ESCOPO_MENSAGEM}
+          AND (COALESCE(m.criado_em, '-infinity'::timestamp), m.id)
+              BETWEEN (
+                  SELECT COALESCE(m.criado_em, '-infinity'::timestamp), m.id
+                  FROM mensagens m WHERE m.id = :primeira_id AND m.conversa_id = c.id AND m.empresa_id = c.empresa_id
+              ) AND (
+                  SELECT COALESCE(m.criado_em, '-infinity'::timestamp), m.id
+                  FROM mensagens m WHERE m.id = :ultima_id AND m.conversa_id = c.id AND m.empresa_id = c.empresa_id
+              )
+        ORDER BY m.criado_em ASC NULLS FIRST, m.id ASC
+    """)
+    return [dict(linha) for linha in db.execute(consulta, {
+        **_parametros(identidade, 1, 0), "conversa_id": conversa_id,
+        "primeira_id": primeira_id, "ultima_id": ultima_id,
+    }).mappings()]
+
+
 def listar_filtros_conversas(db, *, identidade, incluir_fila):
     consulta = text(f"""
         SELECT DISTINCT cc.id AS conexao_id, cc.nome_conexao,
