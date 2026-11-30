@@ -47,8 +47,8 @@ test("mantém rascunho, foco, seleção e rolagem durante eventos e reconexão",
   await central.getByRole("button",{name:"Emojis"}).click();
   await central.getByRole("button",{name:"😀",exact:true}).click();
   await expect(entrada).toHaveValue("Rascunho em edição continua😀");
-  for(const estado of ["Aguardando envio","Aceita pela WAHA","Enviada","Entregue","Visualizada","Falha no envio"]){
-    await expect(central.getByRole("img",{name:estado,exact:true})).toHaveCount(1);
+  for(const [estado,icone] of [["Aguardando envio","relogio"],["Aceita pela WAHA","aceito"],["Enviada","check"],["Entregue","duplo"],["Visualizada","duplo"],["Falha no envio","alerta"],["Envio inconclusivo","incerto"]]){
+    await expect(central.getByRole("img",{name:estado,exact:true})).toHaveAttribute("data-icone",icone);
   }
   await expect(central.locator(".data-mensagem")).toHaveCount(1);
   const fixar=central.getByRole("button",{name:"Fixar neste navegador"});
@@ -104,11 +104,13 @@ test("pesquisa percorre páginas vazias e agrega resultados até o fim",async({p
   expect(offsets).toEqual([0,200,400]);
 });
 
-test("ACK via SSE substitui o relógio sem inserir outra mensagem",async({page,request})=>{
+test("SSE atualiza confirmações sem inserir outra mensagem",async({page,request})=>{
   await page.goto("/");
   const central=page.frameLocator("iframe");
   await central.getByRole("button",{name:/Ana Martins/}).click();
-  await expect(central.getByRole("img",{name:"Aceita pela WAHA",exact:true})).toHaveCount(1);
+  await expect(central.getByRole("img",{name:"Aceita pela WAHA",exact:true})).toHaveAttribute("data-icone","aceito");
+  await request.post("/__confirmar-envio?estado=enviada_waha");
+  await expect(central.getByRole("img",{name:"Enviada",exact:true})).toHaveCount(2);
   await request.post("/__confirmar-envio");
   await expect(central.getByRole("img",{name:"Aceita pela WAHA",exact:true})).toHaveCount(0);
   await expect(central.getByRole("img",{name:"Visualizada",exact:true})).toHaveCount(2);

@@ -94,6 +94,7 @@ button:hover:not(:disabled){border-color:#3f80bc}
 .meta-mensagem{display:flex;align-items:center;justify-content:flex-end;gap:5px;min-height:16px}
 .estado-mensagem{display:inline-flex;color:#bacce5}
 .estado-mensagem svg{width:15px;height:15px}
+.estado-mensagem.enviada_waha,.estado-mensagem.entregue_waha{color:#aeb6c1}
 .estado-mensagem.lida_waha{color:#76d9ff;filter:drop-shadow(0 0 4px #43baff88)}
 .estado-mensagem.falha_envio,.estado-mensagem.erro_waha{color:#ff9caa}
 .estado-mensagem.aguardando,.estado-mensagem.timeout_envio_inconclusivo{color:#e5c68e}

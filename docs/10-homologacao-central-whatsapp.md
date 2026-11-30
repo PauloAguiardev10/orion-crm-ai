@@ -301,6 +301,8 @@ Para avaliar duplicatas antigas, comece com um inventário somente leitura por e
 
 ### Critérios de estabilização dos pilotos
 
+Na Central, o relógio indica fila de envio local. `aceito_waha` tem ícone próprio e indica aceitação pela API enquanto a confirmação do WhatsApp está pendente. Os checks dependem de `SERVER`, `DEVICE` ou `READ/PLAYED`. A falha tem exclamação vermelha e o resultado inconclusivo tem interrogação. Um eco comercial assinado de origem API também pode atualizar o indicador se contiver um ACK válido e correlacionável.
+
 - Diferencie evento ausente na WAHA, falha na entrega do webhook, recusa HMAC, falha de persistência e ausência de atualização SSE. Use `waha_evento`, `waha_resultado` e `waha_processamento_falhou` sem registrar corpo, nome ou número. Valide saída HTTP 503 de falhas relatadas no processamento comercial assinado e confira no digest instalado se a WAHA repete a entrega.
 - No piloto NOWEB, simule perda de webhook e compare o histórico disponível com o PostgreSQL. Uma entrada inédita após o último corte concluído do chat é recuperada como não lida. A importação inicial e entradas anteriores ao corte não contam como novas. Se a engine não armazenar a mensagem, o CRM não consegue recuperá-la por esse caminho.
 - Teste agenda com e sem acento, número formatado, contatos salvos e sem conversa e troca de conexão durante a busca. A pesquisa percorre lotes progressivos até o fim ou até erro explícito. O catálogo persistente fica para avaliação após medir latência, volume e requisitos de retenção e invalidação por sessão e escopo.

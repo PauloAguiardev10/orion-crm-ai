@@ -5,7 +5,7 @@ const listeners = new Set();
 const ana = {id:1,nome:"Ana Martins",identificador:"5511999999999@c.us",telefone:"5511999999999",ultima_mensagem:"Pode me mandar os detalhes?",ultima_mensagem_em:"2026-11-29T12:00:00Z",pode_assumir:true,status_atendimento:"aguardando_humano",nao_lidas:2,ultima_recebida_id:2};
 const bruno = {id:2,nome:"Bruno Lima",identificador:"5511888888888@c.us",ultima_mensagem:"Obrigado pelo retorno",ultima_mensagem_em:"2026-11-29T11:00:00Z",pode_assumir:true};
 const mensagens = Array.from({length:36},(_,i)=>({id:i+1,texto:"Mensagem fictícia "+(i+1)+" para validar a rolagem.", criado_em:"2026-11-29T12:00:00Z", from_me:i%2===1, remetente:i%2===0?"cliente":"humano"}));
-for(const [id,estado] of [[2,null],[4,"aceito_waha"],[6,"enviada_waha"],[8,"entregue_waha"],[10,"lida_waha"],[12,"falha_envio"]]){
+for(const [id,estado] of [[2,null],[4,"aceito_waha"],[6,"enviada_waha"],[8,"entregue_waha"],[10,"lida_waha"],[12,"falha_envio"],[14,"timeout_envio_inconclusivo"]]){
   Object.assign(mensagens[id-1],{status_envio:estado,status_processamento:id===2?"recebida":"concluida"});
 }
 mensagens.push({id:80,texto:"Áudio de teste",criado_em:"2026-11-29T11:50:00Z",tem_anexo:true,midia_tipo:"audio/wav",from_me:false});
@@ -34,7 +34,7 @@ createServer(async (req,res)=>{
     </script></body></html>`);
   }
   if(pathname==="/__confirmar-envio"){
-    const confirmada={...mensagens[3],status_envio:"lida_waha"};
+    const confirmada={...mensagens[3],status_envio:url.searchParams.get("estado")||"lida_waha"};
     for(const cliente of listeners) evento(cliente,{mensagens:delta([confirmada],mensagens.map(m=>m.id))});
     return res.end();
   }

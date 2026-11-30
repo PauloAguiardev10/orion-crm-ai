@@ -1043,6 +1043,44 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
         self.db.refresh(externo)
         self.assertEqual(externo.status_envio, "aceito_waha")
 
+    def test_eco_da_api_confirma_ack_real_sem_promover_pending(self):
+        import main
+
+        conexao = self.db.get(ConexaoCanal, self.compartilhada)
+        instancia = f"ack_{uuid4().hex}"
+        sessao = alias_waha(instancia, "default")
+        conexao.sessao_waha = sessao
+        conexao.gerenciada_crm = True
+        conversa = self.db.get(Conversa, self.atribuida)
+        conversa.identificador = "5511999900111@c.us"
+        registro = self.criar(Mensagem(
+            empresa_id=self.empresa, conversa_id=conversa.id, conexao_canal_id=conexao.id,
+            remetente="humano", from_me=True, texto="Fictícia", sessao_waha=sessao,
+            mensagem_id_waha="CORRELACAO", status_envio="aceito_waha",
+        ))
+        self.db.commit()
+
+        def abrir():
+            return Session(bind=self.db.get_bind(), join_transaction_mode="create_savepoint")
+
+        evento = {"event": "message.any", "session": sessao, "payload": {
+            "id": "true_5511999900111@s.whatsapp.net_CORRELACAO", "fromMe": True,
+            "to": conversa.identificador, "source": "api",
+        }}
+        with patch.dict(os.environ, configuracao_waha({instancia: ["default"]})), patch.object(
+            main, "SessionLocal", side_effect=abrir,
+        ):
+            for ack, nome, esperado in (
+                (0, "PENDING", "aceito_waha"), (1, "DEVICE", "aceito_waha"),
+                (1, "SERVER", "enviada_waha"), (2, "DEVICE", "entregue_waha"),
+                (3, "READ", "lida_waha"), (-1, "ERROR", "lida_waha"),
+            ):
+                main.processar_webhook_waha({**evento, "payload": {
+                    **evento["payload"], "ack": ack, "ackName": nome,
+                }}, True)
+                self.db.refresh(registro)
+                self.assertEqual(registro.status_envio, esperado)
+
     def test_ack_antecipado_isolado_entre_duas_default_da_mesma_empresa(self):
         a, b = self.provisionar_vagas(2)
         for conexao_id, alias in ((self.privada, a), (self.compartilhada, b)):
@@ -1205,44 +1243,6 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
             primeira = self.consultar("conversas", self.vendedor).json()[0]
             self.assertEqual((primeira["id"], primeira["ultima_mensagem_id"]), (self.atribuida, mensagem_id))
 
-    def test_midia_recebida_de_sessao_valida_e_deduplicada(self):
-        sessao = self.db.get(ConexaoCanal, self.compartilhada).sessao_waha
-        dados = {
-            "empresa_id": self.empresa, "conexao_id": self.compartilhada, "sessao": sessao,
-            "chat_id": "5511000000000@c.us", "mensagem_id": "midia-ficticia",
-            "payload": {"body": "Legenda", "media": {"url": "http://waha.invalid/api/files/midia-ficticia.pdf"}},
-        }
-        with (
-            TemporaryDirectory() as pasta,
-            patch.dict(os.environ, {"ORION_CENTRAL_WHATSAPP_MIDIA_DIR": pasta}),
-            patch("app.services.central_whatsapp_midia_entrada.baixar_midia_waha",
-                  return_value=("teste.pdf", "application/pdf", b"%PDF-1.7")) as download,
-        ):
-            self.assertEqual(registrar_midia_recebida(
-                self.db, **{**dados, "empresa_id": self.outra_empresa},
-            ), "conexao_indisponivel")
-            self.assertEqual(registrar_midia_recebida(self.db, **dados), "midia_registrada")
-            self.assertEqual(registrar_midia_recebida(self.db, **dados), "midia_duplicada")
-            download.assert_called_once()
-            registro = self.db.query(Mensagem).filter_by(
-                empresa_id=self.empresa, mensagem_id_externo="midia-ficticia",
-            ).one()
-            self.assertEqual((registro.tipo, registro.texto), ("documento", "Legenda"))
-
-    def test_atividade_original_ordena_lista_e_midia_indisponivel_conta_uma_vez(self):
-        from app.services.central_whatsapp_historico_noweb import sincronizar_conversa_noweb
-        from app.services.central_whatsapp_saida_waha import registrar_saida_aplicativo
-
-        conexao = self.db.get(ConexaoCanal, self.compartilhada)
-        chat = "5511000000000@c.us"
-        dados = {
-            "empresa_id": self.empresa, "conexao_id": conexao.id, "sessao": conexao.sessao_waha,
-            "chat_id": chat, "mensagem_id": "midia-indisponivel",
-            "payload": {"timestamp": 1760000000, "media": {"url": "http://waha.invalid/arquivo"}},
-        }
-        outro_chat = "5511000000001@c.us"
-        with patch.dict(os.environ, {
-            "ORION_WAHA_HISTORICO_MIDIAS_ATIVO": "0", "ORION_CENTRAL_WHATSAPP_MIDIA_ATIVA": "1",
     def test_webhook_comercial_sem_from_reconhece_chat_pelo_id_e_persiste_midia_sem_arquivo(self):
         import main
 
@@ -1310,6 +1310,44 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
             self.assertEqual(receber.call_count, 2)
             self.assertEqual(receber.call_args.args[0].identificador, "5511999900222@c.us")
 
+    def test_midia_recebida_de_sessao_valida_e_deduplicada(self):
+        sessao = self.db.get(ConexaoCanal, self.compartilhada).sessao_waha
+        dados = {
+            "empresa_id": self.empresa, "conexao_id": self.compartilhada, "sessao": sessao,
+            "chat_id": "5511000000000@c.us", "mensagem_id": "midia-ficticia",
+            "payload": {"body": "Legenda", "media": {"url": "http://waha.invalid/api/files/midia-ficticia.pdf"}},
+        }
+        with (
+            TemporaryDirectory() as pasta,
+            patch.dict(os.environ, {"ORION_CENTRAL_WHATSAPP_MIDIA_DIR": pasta}),
+            patch("app.services.central_whatsapp_midia_entrada.baixar_midia_waha",
+                  return_value=("teste.pdf", "application/pdf", b"%PDF-1.7")) as download,
+        ):
+            self.assertEqual(registrar_midia_recebida(
+                self.db, **{**dados, "empresa_id": self.outra_empresa},
+            ), "conexao_indisponivel")
+            self.assertEqual(registrar_midia_recebida(self.db, **dados), "midia_registrada")
+            self.assertEqual(registrar_midia_recebida(self.db, **dados), "midia_duplicada")
+            download.assert_called_once()
+            registro = self.db.query(Mensagem).filter_by(
+                empresa_id=self.empresa, mensagem_id_externo="midia-ficticia",
+            ).one()
+            self.assertEqual((registro.tipo, registro.texto), ("documento", "Legenda"))
+
+    def test_atividade_original_ordena_lista_e_midia_indisponivel_conta_uma_vez(self):
+        from app.services.central_whatsapp_historico_noweb import sincronizar_conversa_noweb
+        from app.services.central_whatsapp_saida_waha import registrar_saida_aplicativo
+
+        conexao = self.db.get(ConexaoCanal, self.compartilhada)
+        chat = "5511000000000@c.us"
+        dados = {
+            "empresa_id": self.empresa, "conexao_id": conexao.id, "sessao": conexao.sessao_waha,
+            "chat_id": chat, "mensagem_id": "midia-indisponivel",
+            "payload": {"timestamp": 1760000000, "media": {"url": "http://waha.invalid/arquivo"}},
+        }
+        outro_chat = "5511000000001@c.us"
+        with patch.dict(os.environ, {
+            "ORION_WAHA_HISTORICO_MIDIAS_ATIVO": "0", "ORION_CENTRAL_WHATSAPP_MIDIA_ATIVA": "1",
         }), patch("app.services.central_whatsapp_midia_entrada.baixar_midia_waha", side_effect=ValueError):
             self.assertEqual(registrar_midia_recebida(self.db, **dados), "arquivo_indisponivel")
             self.assertEqual(registrar_saida_aplicativo(

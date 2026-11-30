@@ -1489,6 +1489,15 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
             if conexao.operacao_suspensa:
                 return {"status": "ignorado", "motivo": "conexao_waha_suspensa"}
 
+            if (autenticado is True and conexao.gerenciada_crm and not conexao.sofia_institucional
+                    and mensagem.get("source") == "api"):
+                from app.services.central_whatsapp_ack import registrar_ack_waha
+
+                motivo = registrar_ack_waha(db_saida, {"session": conexao.sessao_waha, "payload": mensagem})
+                db_saida.commit()
+                if motivo in ("ack_registrado", "ack_pendente"):
+                    return {"status": "processado", "motivo": motivo}
+
             automatica, motivo_origem = verificar_saida_automatica_registrada(
                 db_saida,
                 conexao.empresa_id,
@@ -1765,6 +1774,12 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
 
     if resultado.get("erro"):
         liberar_mensagem_waha(mensagem_id, empresa_id, sessao)
+        if autenticado is True and sessao.startswith(PREFIXO):
+            logging.getLogger(__name__).warning(
+                "waha_processamento_falhou empresa_id=%s conexao_id=%s id_hash=%s",
+                empresa_id, conexao_id, correlacao,
+            )
+            raise HTTPException(503, "processamento_waha_indisponivel")
         return {
             "status": "erro",
             "empresa_id": empresa_id,
@@ -1774,12 +1789,6 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
 
     if resultado.get("status") == "mensagem_duplicada":
         return {
-        if autenticado is True and sessao.startswith(PREFIXO):
-            logging.getLogger(__name__).warning(
-                "waha_processamento_falhou empresa_id=%s conexao_id=%s id_hash=%s",
-                empresa_id, conexao_id, correlacao,
-            )
-            raise HTTPException(503, "processamento_waha_indisponivel")
             "status": "ignorado",
             "motivo": "mensagem_duplicada",
             "estado_processamento": resultado.get(

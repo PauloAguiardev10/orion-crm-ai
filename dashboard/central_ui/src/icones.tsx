@@ -10,6 +10,8 @@ const caminhos: Record<string, ReactNode> = {
   check:<path d="m5 12 4 4L19 6"/>,
   duplo:<path d="m2 12 4 4L16 6m-5 9 2 1 9-10"/>,
   relogio:<><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
+  aceito:<><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></>,
+  incerto:<><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 3 3v1m0 4h.01"/></>,
   alerta:<><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/></>,
   pino:<path d="m15 4 5 5-3 1-3 5-3 1-3-3 1-3 5-3 1-3ZM10 14l-6 6"/>,
 };
@@ -20,13 +22,13 @@ export function Icone({nome}:{nome:string}){
 }
 
 export function EstadoMensagem({envio,processamento,remetente}:{envio?:string|null;processamento?:string|null;remetente?:string}){
-  const estados:Record<string,[string,string]> = {
-    aceito_waha:["Aceita pela WAHA","relogio"],
-    enviada_waha:["Enviada","check"], entregue_waha:["Entregue","duplo"],
+  const estados:Record<string,[string,string,string?]> = {
+    aceito_waha:["Aceita pela WAHA","aceito","Aceita pela API WAHA. Aguardando confirmação do WhatsApp."],
+    enviada_waha:["Enviada","check","Envio confirmado pelo servidor do WhatsApp."], entregue_waha:["Entregue","duplo"],
     lida_waha:["Visualizada","duplo"], erro_waha:["Falha no envio","alerta"],
-    falha_envio:["Falha no envio","alerta"], timeout_envio_inconclusivo:["Envio inconclusivo","alerta"],
+    falha_envio:["Falha no envio","alerta"], timeout_envio_inconclusivo:["Envio inconclusivo","incerto","Resultado indeterminado. Aguarde a confirmação para evitar duplicidade."],
   };
   const pendente = remetente==="humano" && (processamento==="recebida"||processamento==="processando");
   const estado=envio ? estados[envio] : pendente ? ["Aguardando envio","relogio"] : undefined;
-  return estado ? <span className={"estado-mensagem "+(envio||"aguardando")} role="img" aria-label={estado[0]} title={estado[0]}><Icone nome={estado[1]}/></span> : null;
+  return estado ? <span className={"estado-mensagem "+(envio||"aguardando")} role="img" aria-label={estado[0]} title={estado[2]||estado[0]} data-icone={estado[1]}><Icone nome={estado[1]}/></span> : null;
 }

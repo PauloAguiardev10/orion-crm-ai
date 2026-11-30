@@ -381,7 +381,7 @@ function Central({auth}:{auth:Auth}) {
         reserva=await json(auth,"/reservar-anexo",{method:"POST",body:form});
       } else reserva=await json(auth,"/reservar-mensagem",post({conversa_id:chat.id,texto:rascunho,chave_solicitacao:chave,responder_mensagem_id:citacao?.id}));
       const resultado=await json<{sucesso:boolean;situacao:string}>(auth,"/executar-mensagem",post({conversa_id:chat.id,mensagem_id:reserva.mensagem_id}));
-      if(!resultado.sucesso) throw new Error(resultado.situacao.includes("inconclusivo") ? "Envio inconclusivo. Consulte o histórico antes de tentar novamente." : resultado.situacao);
+      if(!resultado.sucesso) throw new Error(resultado.situacao.includes("inconclusivo") ? "Envio inconclusivo. Aguarde a confirmação no histórico para evitar duplicidade." : resultado.situacao);
       setRascunhos(a=>a[chat.id]===rascunho?{...a,[chat.id]:""}:a);setArquivo(null);setCitacao(null);
     }catch(e){setErro(String(e));}
     finally{envioEmCurso.current=false;setEnviando(false);}
