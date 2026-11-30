@@ -9,6 +9,7 @@ import requests
 
 from app.services.waha_destino import ConfiguracaoWahaInvalida, resolver_waha
 from app.services.followup_ids_waha import extrair_id_resposta_waha
+from app.services.waha_identificadores import chat_no_id_mensagem
 
 
 LIMITE_MIDIA = 8 * 1024 * 1024
@@ -108,10 +109,16 @@ def baixar_midia_waha(midia, *, sessao, mensagem_id, timeout=(3, 8)):
     if segmentos[:3] != ["", "api", "files"] or len(segmentos) not in (4, 5):
         raise ValueError("caminho_midia_invalido")
     nome_waha = segmentos[-1]
+    id_arquivo = Path(nome_waha).stem
+    id_individual = None
+    if len(segmentos) == 5 and isinstance(mensagem_id, str):
+        chat = chat_no_id_mensagem(mensagem_id, mensagem_id.startswith("true_"))
+        if chat and "@" in chat:
+            id_individual = mensagem_id.split("_", 2)[2]
     if (len(segmentos) == 5 and (
         segmentos[3] != sessao or not re.fullmatch(r"[a-zA-Z0-9_-]+", sessao)
     )) or (
-        Path(nome_waha).stem != mensagem_id
+        id_arquivo not in (mensagem_id, id_individual)
         or not re.fullmatch(r"[a-zA-Z0-9_@.-]+", nome_waha)
     ):
         raise ValueError("arquivo_waha_divergente")

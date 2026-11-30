@@ -6,6 +6,38 @@ from app.services.central_whatsapp_midia import baixar_midia_waha, enviar_midia_
 
 
 class MidiaWhatsAppTest(unittest.TestCase):
+    def test_noweb_baixa_oga_com_id_individual_na_sessao_correta(self):
+        id_individual = "A" * 32
+        mensagem_id = f"false_5511999900111@c.us_{id_individual}"
+        caminho = f"/api/files/sessao-teste/{id_individual}.oga"
+        dados = b"OggS" + bytes(24) + b"OpusHead"
+        ambiente = {"WAHA_API_URL": "http://waha.invalido", "WAHA_API_KEY": "ficticia"}
+        with patch.dict(os.environ, ambiente), patch("app.services.central_whatsapp_midia.requests.get") as get:
+            resposta = get.return_value.__enter__.return_value
+            resposta.status_code = 200
+            resposta.iter_content.return_value = [dados]
+            for invalido in (
+                f"/api/files/outra/{id_individual}.oga",
+                f"/api/files/{id_individual}.oga",
+                f"/api/files/sessao-teste/{id_individual[:-1]}.oga",
+                f"/api/files/sessao-teste/X{id_individual}.oga",
+                "/api/files/sessao-teste/5511999900111@c.us.oga",
+            ):
+                with self.subTest(caminho=invalido), self.assertRaisesRegex(ValueError, "^arquivo_waha_divergente$"):
+                    baixar_midia_waha(
+                        {"mimetype": "audio/ogg", "url": "http://evento.invalido" + invalido},
+                        sessao="sessao-teste", mensagem_id=mensagem_id,
+                    )
+            get.assert_not_called()
+
+            resultado = baixar_midia_waha(
+                {"mimetype": "audio/ogg", "url": "http://evento.invalido" + caminho},
+                sessao="sessao-teste", mensagem_id=mensagem_id,
+            )
+            self.assertEqual(resultado, ("anexo.ogg", "audio/ogg", dados))
+            self.assertEqual(get.call_args.args[0], "http://waha.invalido" + caminho)
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+
     def test_rejeita_travessia_sessao_e_arquivo_alheio(self):
         with patch("app.services.central_whatsapp_midia.requests.get") as get:
             for caminho in (
