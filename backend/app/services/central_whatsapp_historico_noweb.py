@@ -17,7 +17,7 @@ from app.services.followup_destinatario_service import chat_id_whatsapp_valido
 from app.services.central_whatsapp_grupos import nome_grupo
 from app.services.waha_destino import PREFIXO, ConfiguracaoWahaInvalida, resolver_waha
 from app.services.waha_gestao_transporte import extrair_numero_conta
-from app.services.waha_identificadores import aliases_chat, aliases_mensagem, chat_canonico, chat_no_id_mensagem, jid_noweb
+from app.services.waha_identificadores import aliases_chat, chat_canonico, chat_no_id_mensagem, ids_waha_no_chat, jid_noweb
 from app.services.central_whatsapp_ack import ACKS
 
 
@@ -244,22 +244,32 @@ def sincronizar_conversa_noweb(db, conexao, conversa_id, *, exigir_contato_confi
             criado = datetime.fromtimestamp(timestamp, timezone.utc)
         except (OSError, ValueError, OverflowError):
             continue
-        ids = aliases_mensagem(ident, aliases)
+        ids = ids_waha_no_chat(ident, aliases, saida=saida)
         if vistos.intersection(ids):
             continue
         vistos.update(ids)
+        ack = item.get("ack")
+        confirmacao = ACKS.get(ack) if saida and type(ack) is int else None
+        if confirmacao and item.get("ackName", confirmacao[0]) != confirmacao[0]:
+            confirmacao = None
         existente = db.query(Mensagem).filter_by(
-            empresa_id=conversa.empresa_id, conversa_id=conversa.id,
-        ).filter(Mensagem.mensagem_id_externo.in_(ids) | Mensagem.mensagem_id_waha.in_(ids)).first()
+            empresa_id=conversa.empresa_id, conversa_id=conversa.id, from_me=saida,
+        ).filter(
+            (Mensagem.conexao_canal_id.is_(None) | (Mensagem.conexao_canal_id == conexao.id)),
+            (Mensagem.sessao_waha.is_(None) | (Mensagem.sessao_waha == conexao.sessao_waha)),
+            Mensagem.central_eventos["duplicada_de"].as_string().is_(None),
+            ((Mensagem.remetente != "humano") & Mensagem.mensagem_id_externo.in_(ids))
+            | Mensagem.mensagem_id_waha.in_(ids),
+        ).order_by(Mensagem.id).first()
         if existente is not None:
+            if confirmacao and existente.status_envio in confirmacao[2]:
+                existente.status_envio = confirmacao[1]
             if (agendar_anexos and tem_midia and not existente.midia_url and existente.tipo != "excluida"
                     and existente.conexao_canal_id == conexao.id and existente.sessao_waha == conexao.sessao_waha):
                 agendar_midia(existente, ident)
             continue
         # Importacao historica nao chama o servico de mensagens em tempo real.
-        ack = item.get("ack")
-        confirmacao = ACKS.get(ack) if saida and type(ack) is int else None
-        status = confirmacao[1] if confirmacao and item.get("ackName") == confirmacao[0] else None
+        status = confirmacao[1] if confirmacao else None
         registro = Mensagem(
             empresa_id=conversa.empresa_id, conversa_id=conversa.id,
             cliente_id=conversa.cliente_id, conexao_canal_id=conexao.id,

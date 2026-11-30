@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from app.models.models import ConexaoCanal, Conversa, Mensagem
 from app.services.followup_conexoes_waha import localizar_conexao_waha
 from app.services.followup_destinatario_service import chat_id_whatsapp_valido
-from app.services.waha_identificadores import chat_canonico
+from app.services.waha_identificadores import chat_canonico, data_mensagem_waha
 
 
 GRUPO = re.compile(r"[0-9]+(?:-[0-9]+)?@g\.us")
@@ -75,6 +75,7 @@ def registrar_mensagem_grupo(db, sessao, chat, payload, mensagem_id):
         remetente="aplicativo" if saida else "cliente", from_me=saida, texto=texto[:4096],
         status_processamento="concluida", central_eventos={"participante": participante} if participante else None,
         tipo="midia" if tem_midia else "texto",
+        criado_em=data_mensagem_waha(payload),
     )
     db.add(registro)
     if tem_midia:

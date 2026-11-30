@@ -1,4 +1,6 @@
 ﻿
+from datetime import datetime
+
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -18,6 +20,7 @@ def registrar_mensagem(
     conexao_canal_id: int | None = None,
     sessao_waha: str | None = None,
     central_resposta_waha: str | None = None,
+    criado_em: datetime | None = None,
 ) -> tuple[Mensagem | None, bool]:
     """Registra uma mensagem sem efetuar commit da transacao."""
 
@@ -93,6 +96,8 @@ def registrar_mensagem(
 
         processar_resposta_cliente_followup(db, mensagem=registro)
 
+    if criado_em is not None:
+        registro.criado_em = criado_em
     return registro, True
 
 
@@ -109,6 +114,7 @@ def persistir_mensagem_segura(
     conexao_canal_id: int | None = None,
     sessao_waha: str | None = None,
     central_resposta_waha: str | None = None,
+    criado_em: datetime | None = None,
 ) -> str | tuple[str, int | None]:
     """Retorna o resultado e, opcionalmente, o ID interno."""
 
@@ -129,6 +135,7 @@ def persistir_mensagem_segura(
             mensagem_id_externo=mensagem_id_externo,
             conexao_canal_id=conexao_canal_id, sessao_waha=sessao_waha,
             central_resposta_waha=central_resposta_waha,
+            criado_em=criado_em,
         )
 
         db.commit()

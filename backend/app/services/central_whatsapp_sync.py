@@ -253,7 +253,7 @@ async def ciclo_sync_noweb(_app):
     workers = []
     if os.getenv("ORION_WAHA_HISTORICO_ATIVO") == "1":
         workers.append(Thread(target=_executar_worker, args=(parar,), name="central-sync-noweb", daemon=True))
-        if midia_ativa():
+        if midia_ativa() and os.getenv("ORION_WAHA_HISTORICO_MIDIAS_ATIVO", "1") == "1":
             workers.append(Thread(target=executar_worker_midias, args=(parar,), name="central-sync-midias", daemon=True))
     for worker in workers:
         worker.start()

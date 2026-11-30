@@ -60,6 +60,7 @@ def verificar_saida_automatica_registrada(
     sessao_waha: str,
     mensagem_id_waha: str | None,
 ) -> tuple[bool, str]:
+    from app.services.followup_service import REMETENTE_SAIDA_APLICATIVO
 
     if not mensagem_id_waha:
         return False, "id_waha_ausente"
@@ -74,6 +75,7 @@ def verificar_saida_automatica_registrada(
             Mensagem.sessao_waha == sessao_waha.strip(),
             Mensagem.mensagem_id_waha == mensagem_id_waha,
             Mensagem.from_me.is_(True),
+            Mensagem.remetente != REMETENTE_SAIDA_APLICATIVO,
         )
         .first()
     )

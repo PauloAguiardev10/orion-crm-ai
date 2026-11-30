@@ -1,5 +1,10 @@
 ﻿from collections.abc import Callable
 
+import json
+import os
+from urllib.parse import quote
+
+import requests
 from sqlalchemy.orm import Session
 
 from app.models.models import Mensagem
@@ -10,7 +15,34 @@ from app.services.estados_mensagem import (
     STATUS_ENVIO_CONFIRMADO_HTTP,
     STATUS_ENVIO_FALHA,
     STATUS_ENVIO_INCONCLUSIVO,
+    STATUS_ENVIO_ENVIADA_WAHA,
+    STATUS_ENVIO_ENTREGUE_WAHA,
+    STATUS_ENVIO_LIDA_WAHA,
 )
+
+
+def obter_id_previo_central(sessao):
+    from app.services.waha_destino import ConfiguracaoWahaInvalida, resolver_waha
+    from app.services.waha_identificadores import id_individual_waha
+
+    try:
+        sessoes = json.loads(os.getenv("ORION_WAHA_IDS_PREVIOS_SESSOES", "[]"))
+        if not isinstance(sessoes, list) or sessao not in sessoes:
+            return None
+        rota = resolver_waha(sessao)
+        if not rota.chave_api:
+            return None
+        caminho = f"/api/{quote(rota.sessao, safe='')}/new-message-id"
+        resposta = requests.get(rota.origem + caminho, headers=rota.headers, timeout=(3, 5),
+                                allow_redirects=False)
+        if resposta.status_code == 200:
+            dados = resposta.json()
+            ident = dados.get("id") if isinstance(dados, dict) else None
+            if isinstance(ident, str) and len(ident) <= 180 and id_individual_waha(ident) == ident:
+                return ident
+    except (ConfiguracaoWahaInvalida, requests.RequestException, ValueError):
+        return None
+    return None
 
 
 def executar_envio_central(
@@ -67,9 +99,9 @@ def executar_envio_central(
             None,
         )
 
-    if sucesso is True:
+    if sucesso is True and id_waha:
         estado = STATUS_ENVIO_CONFIRMADO_HTTP
-    elif erro == STATUS_ENVIO_INCONCLUSIVO:
+    elif sucesso is True or erro == STATUS_ENVIO_INCONCLUSIVO:
         estado = STATUS_ENVIO_INCONCLUSIVO
     else:
         estado = STATUS_ENVIO_FALHA
@@ -88,4 +120,10 @@ def executar_envio_central(
     if not registrado:
         return False, "resultado_nao_registrado"
 
-    return sucesso is True, estado
+    db.flush()
+    db.refresh(mensagem)
+    estado = mensagem.status_envio
+    return estado in (
+        STATUS_ENVIO_CONFIRMADO_HTTP, STATUS_ENVIO_ENVIADA_WAHA,
+        STATUS_ENVIO_ENTREGUE_WAHA, STATUS_ENVIO_LIDA_WAHA,
+    ), estado

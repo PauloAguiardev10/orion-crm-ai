@@ -1028,7 +1028,7 @@ import os
 from app.models.models import Especialista
 from app.services.central_whatsapp_preparacao import preparar_envio_central
 from app.services.central_whatsapp_execucao import assumir_envio_central
-from app.services.central_whatsapp_executor import executar_envio_central
+from app.services.central_whatsapp_executor import executar_envio_central, obter_id_previo_central
 from app.services.followup_transporte_waha import transportar_mensagem_waha
 
 
@@ -1216,7 +1216,7 @@ def executar_mensagem(
                 detail=situacao,
             )
 
-        transportador = transportar_mensagem_waha
+        transportador = partial(transportar_mensagem_waha, aceitar_aliases=True)
         referencia = dados_envio["resposta_waha"]
         if referencia and referencia.startswith("ENC:"):
             transportador = partial(transportador, encaminhar=referencia.removeprefix("ENC:"))
@@ -1233,6 +1233,14 @@ def executar_mensagem(
             except (OSError, ValueError) as erro:
                 raise HTTPException(status_code=409, detail="anexo_indisponivel") from erro
             transportador = partial(enviar_midia_waha, nome=nome, mime=mime, dados=conteudo)
+
+        if not (referencia and referencia.startswith("ENC:")):
+            id_previo = obter_id_previo_central(dados_envio["sessao"])
+            if id_previo:
+                db.query(Mensagem).filter_by(
+                    id=dados.mensagem_id, empresa_id=identidade["empresa_id"], conversa_id=dados.conversa_id,
+                ).update({Mensagem.mensagem_id_waha: id_previo})
+                transportador = partial(transportador, id_previo=id_previo)
 
         db.commit()
 

@@ -84,6 +84,33 @@ test("descarta a agenda atrasada ao trocar de conexão",async({page})=>{
   await expect(central.getByText("Contato anterior")).toHaveCount(0);
 });
 
+test("ACK via SSE substitui o relógio sem inserir outra mensagem",async({page,request})=>{
+  await page.goto("/");
+  const central=page.frameLocator("iframe");
+  await central.getByRole("button",{name:/Ana Martins/}).click();
+  await expect(central.getByRole("img",{name:"Aceita pela WAHA",exact:true})).toHaveCount(1);
+  await request.post("/__confirmar-envio");
+  await expect(central.getByRole("img",{name:"Aceita pela WAHA",exact:true})).toHaveCount(0);
+  await expect(central.getByRole("img",{name:"Visualizada",exact:true})).toHaveCount(2);
+  await expect(central.getByText("Mensagem fictícia 4 para validar a rolagem.",{exact:true})).toHaveCount(1);
+});
+
+test("atividade SSE sobe conversa com mídia sem perder o rascunho",async({page,request})=>{
+  await page.goto("/");
+  const central=page.frameLocator("iframe");
+  await central.getByRole("button",{name:/Ana Martins/}).click();
+  const entrada=central.getByRole("textbox",{name:"Mensagem",exact:true});
+  await entrada.fill("Rascunho preservado");
+  const linhas=central.locator(".linha");
+  await expect(linhas.first()).toContainText("Ana Martins");
+  await request.post("/__atividade");
+  await expect(linhas.first()).toContainText("Bruno Lima");
+  await expect(linhas.first()).toContainText("Áudio");
+  await expect(linhas.first().getByLabel("Mensagens não lidas")).toHaveText("1");
+  await expect(entrada).toHaveValue("Rascunho preservado");
+  await expect(central.getByRole("button",{name:/Ana Martins/})).toHaveClass(/selecionada/);
+});
+
 test("pesquisa contatos e exige autenticação para receber eventos",async({page,request})=>{
   expect((await request.get("/api/central-whatsapp/eventos")).status()).toBe(401);
   await page.goto("/");

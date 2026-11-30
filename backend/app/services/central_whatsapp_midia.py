@@ -142,7 +142,7 @@ def baixar_midia_waha(midia, *, sessao, mensagem_id, timeout=(3, 8)):
     return nome, validar_midia(nome, mime, dados), bytes(dados)
 
 
-def enviar_midia_waha(sessao, chat_id, legenda, *, nome, mime, dados):
+def enviar_midia_waha(sessao, chat_id, legenda, *, nome, mime, dados, id_previo=None):
     try:
         rota = resolver_waha(sessao)
     except ConfiguracaoWahaInvalida:
@@ -159,6 +159,8 @@ def enviar_midia_waha(sessao, chat_id, legenda, *, nome, mime, dados):
     }
     if legenda and tipo not in ("audio", "figurinha"):
         corpo["caption"] = legenda
+    if id_previo:
+        corpo["id"] = id_previo
     try:
         resposta = requests.post(
             f"{rota.origem}/api/{endpoint}", json=corpo, headers=rota.headers,
@@ -167,7 +169,7 @@ def enviar_midia_waha(sessao, chat_id, legenda, *, nome, mime, dados):
         if resposta.status_code >= 500 or 300 <= resposta.status_code < 400:
             return False, "timeout_envio_inconclusivo", None
         resposta.raise_for_status()
-        mensagem_id = extrair_id_resposta_waha(resposta.json())
+        mensagem_id = extrair_id_resposta_waha(resposta.json(), aceitar_aliases=True)
         if not mensagem_id:
             return False, "timeout_envio_inconclusivo", None
         return True, None, mensagem_id

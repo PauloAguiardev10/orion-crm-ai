@@ -1,12 +1,13 @@
 import requests
 from sqlalchemy import func
 
-from app.models.models import ConexaoCanal, Conversa
+from app.models.models import ConexaoCanal, Conversa, Mensagem
 from app.services.central_whatsapp_midia import (
     FORMATOS, baixar_midia_waha, caminho_midia, guardar_midia,
 )
 from app.services.mensagem_service import registrar_mensagem
 from app.services.followup_vinculo_conversa_waha import localizar_conversa_entrada_waha
+from app.services.waha_identificadores import data_mensagem_waha
 
 
 def registrar_midia_recebida(db, *, empresa_id, conexao_id, sessao, chat_id, mensagem_id, payload):
@@ -41,6 +42,7 @@ def registrar_midia_recebida(db, *, empresa_id, conexao_id, sessao, chat_id, men
         db, empresa_id=empresa_id, conversa_id=conversa.id, remetente="cliente", from_me=False,
         cliente_id=conversa.cliente_id, mensagem_id_externo=mensagem_id,
         texto=legenda[:4096] if isinstance(legenda, str) else "",
+        criado_em=data_mensagem_waha(payload),
     )
     if registro.remetente != "cliente" or registro.from_me is not False:
         return "id_mensagem_em_conflito"
@@ -49,6 +51,13 @@ def registrar_midia_recebida(db, *, empresa_id, conexao_id, sessao, chat_id, men
         registro.sessao_waha = sessao
         registro.tipo = "midia"
         conversa.atualizado_em = func.now()
+    registro_id = registro.id
+    db.commit()
+    registro = db.query(Mensagem).filter_by(
+        id=registro_id, empresa_id=empresa_id, conexao_canal_id=conexao_id, sessao_waha=sessao,
+    ).with_for_update().populate_existing().one_or_none()
+    if registro is None:
+        return "arquivo_indisponivel"
     motivo = anexar_midia_waha(db, registro=registro, empresa_id=empresa_id,
                                 sessao=sessao, mensagem_id=mensagem_id, payload=payload)
     db.commit()

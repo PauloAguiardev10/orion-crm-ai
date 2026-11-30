@@ -276,6 +276,21 @@ Cada ciclo revisita o catálogo autorizado e consulta o histórico desde o últi
 
 Para diagnóstico, consultar `conexao_id`, `empresa_id`, `executar_em`, `ultimo_sucesso`, `falhas` e `erro` na tabela de sincronização. O cursor contém identificadores de chats comerciais e deve ficar restrito à operação autorizada.
 
+`ORION_WAHA_HISTORICO_MIDIAS_ATIVO=0` suspende o worker de download histórico no próximo início do backend. O valor `1` ou a ausência da variável mantém o comportamento anterior. A importação continua acumulando tarefas para retomada e preserva o tamanho das páginas e as tentativas já gravadas. Mantenha `ORION_CENTRAL_WHATSAPP_MIDIA_ATIVA=1` para o atendimento com anexos.
+
+Na fila histórica, `concluido=true` com `erro` preenchido e oito falhas indica esgotamento. Confirme o download pelo vínculo `mensagens.midia_url`. Uma tarefa concluída sem erro também pode ter sido descartada por perda de elegibilidade.
+
+#### Homologação de ID prévio e confirmações
+
+Deixe `ORION_WAHA_IDS_PREVIOS_SESSOES` ausente ou como `[]` por padrão. Inclua somente o identificador lógico de uma sessão comercial piloto NOWEB cujo digest tenha sido verificado. A WAHA anunciou a geração de ID e o envio com ID fornecido em `2026.4.3`. Confira no Swagger da instalação se `GET /api/{session}/new-message-id` devolve um ID individual e se os endpoints de texto e de cada mídia usada aceitam o campo `id`. Mantenha WEBJS e a sessão institucional fora da lista.
+
+1. Em sessão de teste autorizada, confira se o mesmo ID aparece no retorno HTTP, em `message.any`, em `message.ack` e no histórico. Verifique texto, mídia e saída pelo celular ou WhatsApp Web. Observe a identificação do vendedor e os estados enviado, entregue e lido sem recarregar a tela.
+2. Simule perda da resposta HTTP após a aceitação e confirme a transição pelo ACK, com um único POST. Repita ACKs fora de ordem e envie dois textos iguais como operações distintas.
+3. O ID prévio é usado apenas pela Central e fica gravado antes do POST. Encaminhamentos usam o fluxo anterior. Se a rota de geração falhar ou não devolver um ID válido, o envio usa o fluxo convencional. Um timeout sem ID correlacionável continua inconclusivo.
+4. Para suspender o uso, remova a sessão da lista na próxima atualização de configuração autorizada. Preserve os IDs já registrados e a fila existente.
+
+Para avaliar duplicatas antigas, comece com um inventário somente leitura por empresa, conexão, sessão e conversa. Compare IDs do provedor e retenha a mensagem com autoria do vendedor como canônica. Revise cada vínculo ambíguo e faça backup antes de qualquer atualização autorizada. O campo `central_eventos.duplicada_de` permite vincular cópias com evidência de ID, conservando registros e possibilitando reversão do vínculo. A entrega desta correção dispensa migração estrutural e não executa uma conciliação em lote.
+
 ### Publicação e retorno
 
 1. Fazer backup verificável do PostgreSQL e confirmar as migrações até `20261201_central_eventos_antecipados.sql`.

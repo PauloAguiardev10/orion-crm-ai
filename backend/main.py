@@ -6,6 +6,7 @@ import time
 import threading
 import traceback
 import unicodedata
+from datetime import datetime
 from urllib.parse import quote
 
 import requests
@@ -164,6 +165,7 @@ def normalizar_telefone_crm(telefone: str | None) -> str | None:
 
 
 class MensagemRequest(BaseModel):
+    _criado_em_waha: datetime | None = PrivateAttr(default=None)
     _conexao_waha_id: int | None = PrivateAttr(default=None)
     _sessao_waha: str | None = PrivateAttr(default=None)
     _citacao_waha: str | None = PrivateAttr(default=None)
@@ -595,6 +597,7 @@ def receber_mensagem(dados: MensagemRequest):
             retornar_id=True,
             conexao_canal_id=dados._conexao_waha_id, sessao_waha=dados._sessao_waha,
             central_resposta_waha=dados._citacao_waha,
+            criado_em=dados._criado_em_waha,
         )
 
         if resultado_persistencia == "erro":
@@ -1496,11 +1499,17 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
                 and mensagem_id and len(mensagem_id) <= 180
                 and not conexao.operacao_suspensa
             ):
-                from app.services.central_whatsapp_saida_waha import registrar_saida_aplicativo
+                from app.services.central_whatsapp_saida_waha import registrar_saida_aplicativo, saida_central_ja_vinculada
 
                 db_saida.refresh(conexao, with_for_update=True)
                 if not conexao.ativo or conexao.operacao_suspensa:
                     return {"status": "ignorado", "motivo": "conexao_waha_suspensa"}
+                if saida_central_ja_vinculada(db_saida, conexao, dados_saida["destinatario"], mensagem_id):
+                    from app.services.central_whatsapp_ack import registrar_ack_waha
+
+                    registrar_ack_waha(db_saida, {"session": conexao.sessao_waha, "payload": mensagem})
+                    db_saida.commit()
+                    return {"status": "ignorado", "motivo": "saida_automatica_registrada"}
                 protegida = proteger_followup_de_saida_manual(
                     db_saida, conexao=conexao,
                     destinatario=dados_saida["destinatario"], mensagem_id=mensagem_id,
@@ -1601,6 +1610,7 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
 
     if not isinstance(texto, str) or not texto.strip():
         from app.services.followup_eventos_waha import identificar_resposta_sem_texto
+        from app.services.waha_identificadores import data_mensagem_waha
 
         tipo_resposta = identificar_resposta_sem_texto(evento, mensagem)
         if tipo_resposta and mensagem_id and chat_id.endswith(("@c.us", "@lid")):
@@ -1639,6 +1649,7 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
                             texto="",
                             from_me=False,
                             mensagem_id_externo=mensagem_id,
+                            criado_em=data_mensagem_waha(mensagem),
                         )
                         if criada:
                             registro.tipo = tipo_resposta
@@ -1738,8 +1749,10 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
     if autenticado is True:
         dados._conexao_waha_id = conexao_id
         from app.services.central_whatsapp_citacoes import extrair_citacao_waha
+        from app.services.waha_identificadores import data_mensagem_waha
 
         dados._sessao_waha = sessao
+        dados._criado_em_waha = data_mensagem_waha(mensagem)
         dados._citacao_waha = extrair_citacao_waha(mensagem, chat_id)
 
     resultado = receber_mensagem(dados)

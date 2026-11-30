@@ -4,7 +4,7 @@ import {aplicar, consumir, ErroApi, json, request, type Auth, type Delta} from "
 import "./style.css";
 import {EstadoMensagem, Icone} from "./icones";
 
-type Chat = {id:number; nome?:string; telefone?:string; identificador:string; ultima_mensagem?:string; atualizado_em?:string; ultima_recebida_id?:number; ultima_lida_id?:number; nao_lidas?:number; central_arquivada?:boolean; digitando?:boolean; pode_assumir?:boolean; pode_supervisionar?:boolean; sofia_institucional?:boolean; operacao_suspensa?:boolean; humano_assumiu?:boolean; especialista_id?:number; responsavel_nome?:string; conexao_canal_id?:number; status_atendimento?:string};
+type Chat = {id:number; nome?:string; telefone?:string; identificador:string; ultima_mensagem?:string; ultima_mensagem_em?:string; ultima_mensagem_id?:number; ultimo_tipo?:string; ultima_recebida_id?:number; ultima_lida_id?:number; nao_lidas?:number; central_arquivada?:boolean; digitando?:boolean; pode_assumir?:boolean; pode_supervisionar?:boolean; sofia_institucional?:boolean; operacao_suspensa?:boolean; humano_assumiu?:boolean; especialista_id?:number; responsavel_nome?:string; conexao_canal_id?:number; status_atendimento?:string};
 type Mensagem = {id:number; texto?:string; autor_nome?:string; remetente?:string; criado_em?:string; from_me?:boolean; status_envio?:string; status_processamento?:string; participante?:string; encaminhada?:boolean; citacao?:string; tipo?:string; central_eventos?:Record<string,{texto?:string}>; tem_anexo?:boolean; midia_tipo?:string};
 type Contato = {id:string; nome?:string; telefone?:string};
 type Conexao = {id:number; nome:string};
@@ -25,6 +25,10 @@ function dataServidor(valor?:string){
   const data=new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(valor)?valor:valor+"Z");
   return Number.isNaN(data.getTime())?null:data;
 }
+const tipoPrevia:Record<string,string> = {
+  audio:"Áudio", imagem:"Imagem", video:"Vídeo", documento:"Documento",
+  figurinha:"Figurinha", midia:"Anexo", excluida:"Mensagem excluída",
+};
 const atendimento:Record<string,string> = {aguardando_humano:"Aguardando atendimento",em_atendimento_humano:"Em atendimento",em_atendimento_ia:"Atendimento pela Sofia",finalizado:"Encerrado"};
 const post = (body: unknown): RequestInit => ({method:"POST", body:JSON.stringify(body)});
 
@@ -397,14 +401,16 @@ function Central({auth}:{auth:Auth}) {
         </div>)}
       </section>}
       <div className="linhas">
-      {[...lista].sort((a,b)=>Number(fixadas.includes(b.id))-Number(fixadas.includes(a.id))).filter(c=>(categoria==="tudo"
+      {[...lista].sort((a,b)=>Number(fixadas.includes(b.id))-Number(fixadas.includes(a.id))
+        ||(dataServidor(b.ultima_mensagem_em)?.getTime()||0)-(dataServidor(a.ultima_mensagem_em)?.getTime()||0)
+        ||(b.ultima_mensagem_id||0)-(a.ultima_mensagem_id||0)||b.id-a.id).filter(c=>(categoria==="tudo"
         ||categoria==="nao-lidas"&&(c.ultima_recebida_id||0)>(c.ultima_lida_id||0)
         ||categoria==="favoritas"&&fixadas.includes(c.id)
         ||categoria==="grupos"&&c.identificador.endsWith("@g.us"))
         &&(!arquivoHabilitado||Boolean(c.central_arquivada)===verArquivo)&&(!filtro||c.status_atendimento===filtro)&&`${nome(c)} ${telefoneConversa(c)}`.toLowerCase().includes(busca.toLowerCase())).map(c=>
         <button className={`linha ${selecionada===c.id?"selecionada":""}`} key={c.id} onClick={()=>abrir(c.id)}>
-          <span className="avatar">{nome(c).slice(0,2).toUpperCase()}</span><span className="resumo"><strong>{fixadas.includes(c.id)&&<span className="pin" title="Fixada neste navegador"><Icone nome="pino"/></span>}{nome(c)}</strong><small>{c.ultima_mensagem||"Conversa WhatsApp"}</small></span>
-          <span className="linha-meta">{hora(c.atualizado_em)}{(c.ultima_recebida_id||0)>(c.ultima_lida_id||0)&&<b aria-label="Mensagens não lidas">{c.nao_lidas||"●"}</b>}</span>
+          <span className="avatar">{nome(c).slice(0,2).toUpperCase()}</span><span className="resumo"><strong>{fixadas.includes(c.id)&&<span className="pin" title="Fixada neste navegador"><Icone nome="pino"/></span>}{nome(c)}</strong><small>{c.ultima_mensagem||tipoPrevia[c.ultimo_tipo||""]||"Conversa WhatsApp"}</small></span>
+          <span className="linha-meta">{hora(c.ultima_mensagem_em)}{(c.ultima_recebida_id||0)>(c.ultima_lida_id||0)&&<b aria-label="Mensagens não lidas">{c.nao_lidas||"●"}</b>}</span>
         </button>)}
       </div>
     </aside>

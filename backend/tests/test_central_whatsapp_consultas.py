@@ -183,7 +183,7 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
             })
             self.assertEqual(envio.status_code, 200, envio.text)
             self.assertTrue(envio.json()["sucesso"])
-            transporte.assert_called_once_with(sessao, "123456789@lid", "Simulação")
+            transporte.assert_called_once_with(sessao, "123456789@lid", "Simulação", aceitar_aliases=True)
 
     def test_contexto_comercial_reusa_escopo_e_filtra_vinculos_divergentes(self):
         outra_pessoa = self.criar(Cliente(empresa_id=self.outra_empresa, nome="Cliente externo"))
@@ -259,6 +259,80 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
             "SELECT count(*) FROM central_ack_pendente WHERE mensagem_waha = 'ack-antecipado'"
         )).scalar_one()
         self.assertEqual(pendentes, 0)
+
+    def test_reconcilia_historico_e_ack_com_id_individual_preservando_vendedor(self):
+        from app.services.central_whatsapp_historico_noweb import sincronizar_conversa_noweb
+        from app.services.central_whatsapp_resultado import registrar_resultado_envio_central
+
+        conexao = self.db.get(ConexaoCanal, self.compartilhada)
+        conversa = self.db.get(Conversa, self.atribuida)
+        conversa.identificador = "5511999900111@c.us"
+        jid = "5511999900111@s.whatsapp.net"
+        composto = f"true_{jid}_PROVEDOR1"
+        local = self.criar(Mensagem(
+            empresa_id=self.empresa, conversa_id=conversa.id, conexao_canal_id=conexao.id,
+            especialista_id=conversa.especialista_id, sessao_waha=conexao.sessao_waha,
+            remetente="humano", from_me=True, texto="Mesmo texto", status_processamento="processando",
+        ))
+        historico = {"id": composto, "to": jid, "fromMe": True, "body": "Mesmo texto",
+                     "timestamp": 1760000000, "ack": 2, "ackName": "DEVICE"}
+
+        def importar(item):
+            return sincronizar_conversa_noweb(
+                self.db, conexao, conversa.id, ate=1760000010, captura=([item], None, None, False, 50),
+            )
+
+        self.assertEqual(importar(historico), 1)
+        for numero in (3, 1, 2, 3):
+            self.assertEqual(registrar_ack_waha(self.db, {
+                "session": conexao.sessao_waha, "payload": {"id": composto, "fromMe": True, "ack": numero},
+            }), "ack_pendente")
+        self.assertTrue(registrar_resultado_envio_central(
+            self.db, empresa_id=self.empresa, conversa_id=conversa.id, mensagem_id=local.id,
+            especialista_id=conversa.especialista_id, sessao_waha=conexao.sessao_waha,
+            mensagem_id_waha="PROVEDOR1", status_envio="aceito_waha",
+        ))
+        self.assertEqual(importar(historico), 0)
+        self.assertEqual(importar({**historico, "id": f"true_{jid}_PROVEDOR2"}), 1)
+        self.db.commit()
+        resposta = self.historico(conversa.id, self.vendedor).json()
+        self.assertEqual(len(resposta), 2)
+        canonica = next(item for item in resposta if item["id"] == local.id)
+        self.assertEqual(canonica["status_envio"], "lida_waha")
+        self.assertTrue(canonica["autor_nome"])
+        copia = self.db.query(Mensagem).filter_by(mensagem_id_externo=composto, conversa_id=conversa.id).one()
+        self.assertEqual(copia.central_eventos["duplicada_de"], local.id)
+
+    def test_timeout_com_id_previo_e_ack_antes_da_resposta_nao_reenvia(self):
+        from app.services.central_whatsapp_executor import executar_envio_central
+        from unittest.mock import Mock
+
+        conexao = self.db.get(ConexaoCanal, self.compartilhada)
+        conversa = self.db.get(Conversa, self.atribuida)
+        conversa.identificador = "5511999900111@c.us"
+        local = self.criar(Mensagem(
+            empresa_id=self.empresa, conversa_id=conversa.id, conexao_canal_id=conexao.id,
+            especialista_id=conversa.especialista_id, sessao_waha=conexao.sessao_waha,
+            mensagem_id_waha="IDPREVIO", remetente="humano", from_me=True, texto="Teste",
+            status_processamento="processando",
+        ))
+
+        def simular(*_):
+            self.assertEqual(registrar_ack_waha(self.db, {
+                "session": conexao.sessao_waha,
+                "payload": {"id": "true_5511999900111@s.whatsapp.net_IDPREVIO", "fromMe": True, "ack": 2},
+            }), "ack_pendente")
+            return False, "timeout_envio_inconclusivo", None
+
+        transporte = Mock(side_effect=simular)
+        argumentos = dict(empresa_id=self.empresa, conversa_id=conversa.id, mensagem_id=local.id,
+                          especialista_id=conversa.especialista_id, sessao=conexao.sessao_waha,
+                          chat_id=conversa.identificador, transportador=transporte)
+        self.assertEqual(executar_envio_central(self.db, **argumentos), (True, "entregue_waha"))
+        self.db.refresh(local)
+        self.assertEqual(local.status_envio, "entregue_waha")
+        self.assertEqual(executar_envio_central(self.db, **argumentos), (False, "mensagem_indisponivel"))
+        transporte.assert_called_once()
 
     def test_assumir_cancela_followup_pendente_da_conversa(self):
         lead = self.criar(Lead(empresa_id=self.empresa, conversa_id=self.atribuida))
@@ -1083,6 +1157,7 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
                 "ORION_CENTRAL_WHATSAPP_MIDIA_ATIVA": "1",
                 "ORION_CENTRAL_WHATSAPP_ENVIO_ATIVO": "1",
                 "ORION_CENTRAL_WHATSAPP_MIDIA_DIR": pasta,
+                "ORION_WAHA_HISTORICO_MIDIAS_ATIVO": "0",
             }),
             patch(
                 "app.routes.central_whatsapp_api.enviar_midia_waha",
@@ -1121,6 +1196,8 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
             historico = self.historico(self.atribuida, self.vendedor).json()[0]
             self.assertTrue(historico["tem_anexo"])
             self.assertNotIn("midia_url", historico)
+            primeira = self.consultar("conversas", self.vendedor).json()[0]
+            self.assertEqual((primeira["id"], primeira["ultima_mensagem_id"]), (self.atribuida, mensagem_id))
 
     def test_midia_recebida_de_sessao_valida_e_deduplicada(self):
         sessao = self.db.get(ConexaoCanal, self.compartilhada).sessao_waha
@@ -1145,6 +1222,50 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
                 empresa_id=self.empresa, mensagem_id_externo="midia-ficticia",
             ).one()
             self.assertEqual((registro.tipo, registro.texto), ("documento", "Legenda"))
+
+    def test_atividade_original_ordena_lista_e_midia_indisponivel_conta_uma_vez(self):
+        from app.services.central_whatsapp_historico_noweb import sincronizar_conversa_noweb
+        from app.services.central_whatsapp_saida_waha import registrar_saida_aplicativo
+
+        conexao = self.db.get(ConexaoCanal, self.compartilhada)
+        chat = "5511000000000@c.us"
+        dados = {
+            "empresa_id": self.empresa, "conexao_id": conexao.id, "sessao": conexao.sessao_waha,
+            "chat_id": chat, "mensagem_id": "midia-indisponivel",
+            "payload": {"timestamp": 1760000000, "media": {"url": "http://waha.invalid/arquivo"}},
+        }
+        outro_chat = "5511000000001@c.us"
+        with patch.dict(os.environ, {
+            "ORION_WAHA_HISTORICO_MIDIAS_ATIVO": "0", "ORION_CENTRAL_WHATSAPP_MIDIA_ATIVA": "1",
+        }), patch("app.services.central_whatsapp_midia_entrada.baixar_midia_waha", side_effect=ValueError):
+            self.assertEqual(registrar_midia_recebida(self.db, **dados), "arquivo_indisponivel")
+            self.assertEqual(registrar_saida_aplicativo(
+                self.db, conexao=conexao, destinatario=outro_chat, mensagem_id="texto-celular",
+                payload={"timestamp": 1760000100, "body": "Do celular"},
+            ), "saida_aplicativo_registrada")
+            self.db.commit()
+            self.assertEqual(registrar_midia_recebida(self.db, **dados), "arquivo_indisponivel")
+            self.assertEqual(registrar_saida_aplicativo(
+                self.db, conexao=conexao, destinatario=outro_chat, mensagem_id="evento-atrasado",
+                payload={"timestamp": 1759990000, "body": "Evento atrasado"},
+            ), "saida_aplicativo_registrada")
+            conversa = self.db.query(Conversa).filter_by(
+                empresa_id=self.empresa, conexao_canal_id=conexao.id, identificador=chat,
+            ).one()
+            antiga = {"id": f"false_{chat}_antiga", "from": chat, "fromMe": False,
+                      "timestamp": 1759980000, "body": "Importada do histórico"}
+            self.assertEqual(sincronizar_conversa_noweb(
+                self.db, conexao, conversa.id, ate=1760000200, captura=([antiga], None, None, False, 50),
+            ), 1)
+            self.db.commit()
+        lista = self.consultar("conversas", self.admin).json()
+        self.assertEqual([c["identificador"] for c in lista[:2]], [outro_chat, chat])
+        self.assertEqual(lista[0]["ultima_mensagem"], "Do celular")
+        self.assertEqual(lista[1]["ultimo_tipo"], "midia")
+        self.assertEqual(lista[1]["nao_lidas"], 1)
+        self.assertTrue(lista[1]["ultima_mensagem_em"].startswith("2025-10-09T08:53:20"))
+        externa = self.consultar("conversas", self.vendedor_externo, empresa=self.outra_empresa).json()
+        self.assertFalse({chat, outro_chat} & {c["identificador"] for c in externa})
 
     def test_fila_transferencia_e_encerramento_corporativo(self):
         fila = self.consultar("conversas", self.colega, incluir_fila=True).json()

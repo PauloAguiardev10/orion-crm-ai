@@ -1,12 +1,27 @@
 from sqlalchemy import func
 
-from app.models.models import ConexaoCanal, Conversa
+from app.models.models import ConexaoCanal, Conversa, Mensagem
+from app.services.central_whatsapp_ack import ACKS, aplicar_ack_pendente, bloquear_correlacao_ack
 from app.services.followup_destinatario_service import chat_id_whatsapp_valido
 from app.services.mensagem_service import registrar_mensagem
 from app.services.central_whatsapp_midia import midia_ativa
 from app.services.central_whatsapp_midia_entrada import anexar_midia_waha
 from app.services.followup_service import REMETENTE_SAIDA_APLICATIVO
-from app.services.waha_identificadores import aliases_chat
+from app.services.waha_identificadores import aliases_chat, data_mensagem_waha, ids_waha_no_chat
+
+
+def saida_central_ja_vinculada(db, conexao, destinatario, mensagem_id):
+    chats = aliases_chat(destinatario)
+    ids = ids_waha_no_chat(mensagem_id, chats, saida=True)
+    conversas = db.query(Conversa.id).filter_by(
+        empresa_id=conexao.empresa_id, conexao_canal_id=conexao.id, canal="whatsapp",
+    ).filter(Conversa.identificador.in_(chats)).order_by(Conversa.id).with_for_update().limit(2).all()
+    return len(conversas) == 1 and db.query(Mensagem.id).filter(
+        Mensagem.empresa_id == conexao.empresa_id, Mensagem.sessao_waha == conexao.sessao_waha,
+        Mensagem.conexao_canal_id == conexao.id, Mensagem.from_me.is_(True),
+        Mensagem.remetente == "humano", Mensagem.mensagem_id_waha.in_(ids),
+        Mensagem.conversa_id == conversas[0].id,
+    ).first() is not None
 
 
 def registrar_saida_aplicativo(
@@ -67,6 +82,7 @@ def registrar_saida_aplicativo(
         texto=texto,
         from_me=True,
         mensagem_id_externo=mensagem_id,
+        criado_em=data_mensagem_waha(payload),
     )
 
     if registro.remetente != REMETENTE_SAIDA_APLICATIVO:
@@ -75,7 +91,14 @@ def registrar_saida_aplicativo(
     if not criado and (registro.texto or registro.midia_url) and not tem_midia:
         return "mensagem_duplicada"
 
+    bloquear_correlacao_ack(db, conexao.empresa_id, conexao.sessao_waha, mensagem_id)
     registro.texto = texto or registro.texto
+    registro.mensagem_id_waha = mensagem_id
+    ack = payload.get("ack")
+    confirmacao = ACKS.get(ack) if type(ack) is int else None
+    if (confirmacao and payload.get("ackName", confirmacao[0]) == confirmacao[0]
+            and (registro.status_envio is None or registro.status_envio in confirmacao[2])):
+        registro.status_envio = confirmacao[1]
     registro.conexao_canal_id = conexao.id
     registro.especialista_id = conexao.especialista_id
     registro.sessao_waha = conexao.sessao_waha
@@ -84,6 +107,9 @@ def registrar_saida_aplicativo(
 
     conversa.ultima_mensagem_humano_em = func.now()
     conversa.atualizado_em = func.now()
+    db.flush()
+    aplicar_ack_pendente(db, conexao.empresa_id, conexao.sessao_waha, mensagem_id)
+    db.refresh(registro)
 
     if not tem_midia:
         from app.services.central_whatsapp_eventos_mensagem import aplicar_eventos_pendentes

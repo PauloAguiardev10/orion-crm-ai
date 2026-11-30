@@ -15,6 +15,43 @@ with patch.dict(os.environ, {"DATABASE_URL": "sqlite://", "PYTHON_DOTENV_DISABLE
 
 
 class CentralReactTest(unittest.TestCase):
+    def test_identidade_waha_preserva_formato_webjs_e_valida_id_noweb(self):
+        from app.services.followup_ids_waha import extrair_id_resposta_waha
+
+        composto = "true_5511999900111@c.us_PROVEDOR1"
+        self.assertEqual(extrair_id_resposta_waha({"id": {"_serialized": composto}}), composto)
+        self.assertEqual(extrair_id_resposta_waha(
+            {"id": composto, "_data": {"key": {"id": "PROVEDOR1"}}}, aceitar_aliases=True,
+        ), composto)
+        resposta_noweb = {"key": {"id": "PROVEDOR1"}}
+        self.assertIsNone(extrair_id_resposta_waha(resposta_noweb))
+        self.assertEqual(extrair_id_resposta_waha(resposta_noweb, aceitar_aliases=True), "PROVEDOR1")
+        self.assertIsNone(extrair_id_resposta_waha(
+            {"id": composto, "_data": {"key": {"id": "OUTRO"}}}, aceitar_aliases=True,
+        ))
+
+    def test_flag_de_download_historico_controla_apenas_o_worker_de_midias(self):
+        import asyncio
+        from app.services.central_whatsapp_sync import ciclo_sync_noweb
+
+        async def executar():
+            async with ciclo_sync_noweb(None):
+                pass
+
+        for valor in (None, "0", "1"):
+            with self.subTest(valor=valor), patch.dict(os.environ, {
+                "ORION_WAHA_HISTORICO_ATIVO": "1",
+                "ORION_CENTRAL_WHATSAPP_MIDIA_ATIVA": "1",
+            }), patch("app.services.central_whatsapp_sync.Thread") as thread:
+                os.environ.pop("ORION_WAHA_HISTORICO_MIDIAS_ATIVO", None)
+                if valor is not None:
+                    os.environ["ORION_WAHA_HISTORICO_MIDIAS_ATIVO"] = valor
+                asyncio.run(executar())
+                esperados = ["central-sync-noweb"]
+                if valor != "0":
+                    esperados.append("central-sync-midias")
+                self.assertEqual([chamada.kwargs["name"] for chamada in thread.call_args_list], esperados)
+
     def test_respostas_da_consulta_noweb(self):
         from requests import Response
         from app.services.central_whatsapp_historico_noweb import ErroConsultaNoweb, _consultar_noweb

@@ -43,6 +43,7 @@ ESCOPO_CONVERSA = VINCULOS_CONVERSA + PERMISSAO_CONVERSA
 ESCOPO_MENSAGEM = """
     m.empresa_id = c.empresa_id AND m.conversa_id = c.id
     AND (m.conexao_canal_id IS NULL OR m.conexao_canal_id = c.conexao_canal_id)
+    AND m.central_eventos ->> 'duplicada_de' IS NULL
 """
 
 
@@ -91,11 +92,11 @@ def listar_conversas(
                     WHERE l.empresa_id = c.empresa_id AND l.conversa_id = c.id
                       AND l.usuario_id = :usuario_id), 0)) AS nao_lidas,
                cc.nome_conexao AS conexao_nome,
-               ultima.texto AS ultima_mensagem, ultima.tipo AS ultimo_tipo,
+               ultima.texto AS ultima_mensagem, ultima.tipo AS ultimo_tipo, ultima.id AS ultima_mensagem_id,
                ultima.criado_em AS ultima_mensagem_em
         {VINCULOS_CONVERSA}
         LEFT JOIN LATERAL (
-            SELECT m.texto, m.tipo, m.criado_em FROM mensagens m WHERE {ESCOPO_MENSAGEM}
+            SELECT m.id, m.texto, m.tipo, m.criado_em FROM mensagens m WHERE {ESCOPO_MENSAGEM}
             ORDER BY m.criado_em DESC NULLS LAST, m.id DESC LIMIT 1
         ) ultima ON TRUE
         {PERMISSAO_CONVERSA}
@@ -108,7 +109,7 @@ def listar_conversas(
                 OR strpos(lower(COALESCE(ultima.texto, '')), :busca) > 0)
         ))
         ORDER BY {"(c.id = :fixar_conversa_id) DESC," if fixar_conversa_id is not None else ""}
-                 c.atualizado_em DESC NULLS LAST, c.id DESC
+                 ultima.criado_em DESC NULLS LAST, ultima.id DESC NULLS LAST, c.id DESC
         LIMIT :limite OFFSET :deslocamento
     """)
     parametros = _parametros(identidade, limite, deslocamento, incluir_fila)

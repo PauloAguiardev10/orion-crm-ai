@@ -10,7 +10,8 @@ def transportar_mensagem_waha(
     sessao: str,
     chat_id: str,
     texto: str,
-    *, reply_to: str | None = None, encaminhar: str | None = None,
+    *, reply_to: str | None = None, encaminhar: str | None = None, id_previo: str | None = None,
+    aceitar_aliases: bool = False,
 ) -> tuple[bool, str | None, str | None]:
     """Envia uma unica vez, sem tentativas automaticas."""
 
@@ -30,6 +31,7 @@ def transportar_mensagem_waha(
                 "chatId": chat_id,
                 **({"messageId": encaminhar} if encaminhar else {"text": texto}),
                 **({"reply_to": reply_to} if reply_to else {}),
+                **({"id": id_previo} if id_previo and not encaminhar else {}),
             },
             timeout=15,
         )
@@ -46,7 +48,7 @@ def transportar_mensagem_waha(
         return (
             True,
             None,
-            extrair_id_resposta_waha(dados),
+            extrair_id_resposta_waha(dados, aceitar_aliases=aceitar_aliases),
         )
 
     except requests.exceptions.Timeout:
