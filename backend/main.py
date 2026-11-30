@@ -491,6 +491,8 @@ def buscar_conexao_canal_meta(
 
 @app.post("/mensagem")
 def receber_mensagem(dados: MensagemRequest):
+    from sqlalchemy.exc import IntegrityError
+
     db: Session = SessionLocal()
 
     try:
@@ -499,6 +501,7 @@ def receber_mensagem(dados: MensagemRequest):
         conversas = db.query(Conversa).filter(
             Conversa.empresa_id == dados.empresa_id,
             Conversa.identificador == dados.identificador,
+            Conversa.canal == dados.canal,
         )
         sofia_habilitada = True
         if dados._conexao_waha_id is not None:
@@ -515,6 +518,14 @@ def receber_mensagem(dados: MensagemRequest):
                 db, empresa_id=dados.empresa_id, conexao_id=conexao.id, chat_id=dados.identificador,
             )
         else:
+            institucional = db.query(ConexaoCanal.id).filter(
+                ConexaoCanal.id == Conversa.conexao_canal_id,
+                ConexaoCanal.empresa_id == dados.empresa_id,
+                ConexaoCanal.canal == "whatsapp", ConexaoCanal.provedor == "waha",
+                ConexaoCanal.sofia_institucional.is_(True), ConexaoCanal.ativo.is_(True),
+            ).exists()
+            legada = Conversa.conexao_canal_id.is_(None)
+            conversas = conversas.filter(legada | institucional if dados.canal == "whatsapp" else legada)
             conversa = conversas.order_by(Conversa.id.desc()).first()
 
         if not conversa:
@@ -530,7 +541,17 @@ def receber_mensagem(dados: MensagemRequest):
                 historico="",
             )
 
-            db.add(conversa)
+            try:
+                with db.begin_nested():
+                    db.add(conversa)
+                    db.flush()
+            except IntegrityError as erro:
+                restricao = getattr(getattr(erro.orig, "diag", None), "constraint_name", None)
+                if dados._conexao_waha_id is not None or restricao != "uq_conversas_identidade_legada":
+                    raise
+                conversa = conversas.filter(Conversa.conexao_canal_id.is_(None)).one_or_none()
+                if conversa is None:
+                    raise
             db.commit()
             db.refresh(conversa)
 
@@ -1790,6 +1811,12 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
         dados._sessao_waha = sessao
         dados._criado_em_waha = data_mensagem_waha(mensagem)
         dados._citacao_waha = extrair_citacao_waha(mensagem, chat_id)
+
+    else:
+        from app.services.followup_entrada_conexao_waha import validar_conexao_entrada_waha
+
+        with SessionLocal() as db_entrada:
+            dados._conexao_waha_id, _ = validar_conexao_entrada_waha(db_entrada, sessao, empresa_id)
 
     resultado = receber_mensagem(dados)
 

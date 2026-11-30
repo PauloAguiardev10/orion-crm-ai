@@ -5,7 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
@@ -100,6 +100,117 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
         self.db.add(registro)
         self.db.flush()
         return registro
+
+    def test_migracao_conversas_substitui_restricao_legada_sem_perder_registros(self):
+        caminho = Path(__file__).resolve().parents[1] / "migrations" / "20261204_conversas_unicidade_por_conexao.sql"
+        with self.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as banco:
+            banco.exec_driver_sql("""CREATE TEMP TABLE conversas (
+                id integer PRIMARY KEY, empresa_id integer NOT NULL, identificador text NOT NULL,
+                canal text NOT NULL, conexao_canal_id integer,
+                CONSTRAINT conversas_empresa_id_identificador_canal_key UNIQUE (empresa_id, identificador, canal)
+            )""")
+            try:
+                inserir = "INSERT INTO conversas VALUES (%s, 1, '900001@lid', 'whatsapp', %s)"
+                banco.exec_driver_sql(inserir, (1, 10))
+                with self.assertRaises(IntegrityError) as antiga:
+                    banco.exec_driver_sql(inserir, (2, 11))
+                self.assertEqual(antiga.exception.orig.diag.constraint_name,
+                                 "conversas_empresa_id_identificador_canal_key")
+                for _ in range(2):
+                    banco.exec_driver_sql(caminho.read_text(encoding="utf-8"),
+                                         execution_options={"no_parameters": True})
+                banco.exec_driver_sql(inserir, (2, 11))
+                banco.exec_driver_sql(inserir, (3, None))
+                for chave, conexao, esperado in (
+                    (4, 10, "uq_conversas_identidade_conexao"),
+                    (5, None, "uq_conversas_identidade_legada"),
+                ):
+                    with self.assertRaises(IntegrityError) as duplicada:
+                        banco.exec_driver_sql(inserir, (chave, conexao))
+                    self.assertEqual(duplicada.exception.orig.diag.constraint_name, esperado)
+                self.assertEqual(banco.exec_driver_sql(
+                    "SELECT id, conexao_canal_id FROM conversas ORDER BY id"
+                ).all(), [(1, 10), (2, 11), (3, None)])
+            finally:
+                banco.exec_driver_sql("ROLLBACK")
+                banco.exec_driver_sql("DROP TABLE pg_temp.conversas")
+
+    def test_historico_e_webhook_concorrem_pela_primeira_conversa(self):
+        import main
+        from app.database import database
+        from app.services.central_whatsapp_sync import _avancar_chat
+
+        sessao = f"corrida-sync-{uuid4().hex}"
+        chat, instante = "900000000000003@lid", 1760000000
+        mid = f"false_{chat}_{uuid4().hex}"
+        item = {"id": mid, "from": chat, "fromMe": False, "body": "Entrada fictícia", "timestamp": instante}
+        with Session(self.engine) as db, db.begin():
+            empresa = Empresa(slug=sessao, nome=sessao, tipo="cliente",
+                              status_financeiro="em_dia", bloqueio_automatico=True)
+            db.add(empresa)
+            db.flush()
+            empresa_id = empresa.id
+            conexao = ConexaoCanal(empresa_id=empresa_id, sessao_waha=sessao, canal="whatsapp",
+                                  provedor="waha", gerenciada_crm=True, sofia_ativa=False)
+            db.add(conexao)
+            db.flush()
+            conexao_id = conexao.id
+
+        def limpar():
+            with Session(self.engine) as db, db.begin():
+                for modelo in (Mensagem, Conversa, ConexaoCanal):
+                    db.query(modelo).filter_by(empresa_id=empresa_id).delete()
+                db.query(Empresa).filter_by(id=empresa_id).delete()
+
+        self.addCleanup(limpar)
+        conexao_travada, webhook_iniciado = Event(), Event()
+
+        def worker():
+            with Session(self.engine) as db, db.begin():
+                db.execute(text("""
+                    CREATE TEMP TABLE central_sync_noweb_chats (
+                        conexao_id integer, chat text, ate bigint, ultima_varredura_completa bigint,
+                        PRIMARY KEY (conexao_id, chat)
+                    ) ON COMMIT DROP
+                """))
+                conexao = db.query(ConexaoCanal).filter_by(id=conexao_id).with_for_update().one()
+                conexao_travada.set()
+                self.assertTrue(webhook_iniciado.wait(5))
+                _avancar_chat(db, conexao, {"chats": [chat], "ate": instante + 10}, None)
+
+        def webhook():
+            self.assertTrue(conexao_travada.wait(5))
+            webhook_iniciado.set()
+            return main.processar_webhook_waha({"event": "message", "session": sessao, "payload": item}, True)
+
+        def sessao_local():
+            return Session(self.engine)
+
+        with (
+            patch.object(main, "SessionLocal", side_effect=sessao_local),
+            patch.object(database, "SessionLocal", side_effect=sessao_local),
+            patch.object(main, "obter_telefone_real_waha", return_value=None),
+            patch.object(main, "conduzir_conversa") as sofia,
+            patch("app.services.central_whatsapp_sync.catalogo_comercial_ativo", return_value=True),
+            patch("app.services.central_whatsapp_sync.obter_pagina_noweb",
+                  return_value=([item], None, None, False, 50)),
+            patch("requests.sessions.Session.request", side_effect=AssertionError("Rede proibida")),
+            ThreadPoolExecutor(max_workers=2) as workers,
+        ):
+            sync, entrega = workers.submit(worker), workers.submit(webhook)
+            sync.result(timeout=15)
+            self.assertEqual(entrega.result(timeout=15)["motivo"], "mensagem_duplicada")
+            outra_entrega = main.processar_webhook_waha(
+                {"event": "message.any", "session": sessao, "payload": item}, True,
+            )
+            self.assertEqual(outra_entrega["motivo"], "mensagem_duplicada")
+            sofia.assert_not_called()
+
+        with Session(self.engine) as db:
+            conversa = db.query(Conversa).filter_by(conexao_canal_id=conexao_id, identificador=chat).one()
+            mensagem = db.query(Mensagem).filter_by(conversa_id=conversa.id).one()
+            self.assertEqual((mensagem.mensagem_id_externo, mensagem.remetente), (mid, "historico"))
+            self.assertEqual(db.query(FollowupAgendamento).filter_by(conversa_id=conversa.id).count(), 0)
 
     def usuario(self, empresa, nivel, status="ativo"):
         return self.db.execute(text("""

@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     JSON,
     Numeric,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 
 from app.database.database import Base
@@ -528,6 +530,16 @@ class Conversa(Base):
     __tablename__ = "conversas"
 
     __table_args__ = (
+        Index(
+            "uq_conversas_identidade_conexao", "empresa_id", "identificador", "canal", "conexao_canal_id",
+            unique=True, postgresql_where=text("conexao_canal_id IS NOT NULL"),
+            sqlite_where=text("conexao_canal_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_conversas_identidade_legada", "empresa_id", "identificador", "canal",
+            unique=True, postgresql_where=text("conexao_canal_id IS NULL"),
+            sqlite_where=text("conexao_canal_id IS NULL"),
+        ),
         UniqueConstraint(
             "empresa_id",
             "id",

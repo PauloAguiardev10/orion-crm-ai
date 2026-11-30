@@ -558,7 +558,19 @@ class FollowupAutomaticoTest(unittest.TestCase):
                 import main
 
         sessao = f"orion-{self.empresa}-{uuid4().hex}"
+        lid = "900000000000001@lid"
         with self.sessoes() as db:
+            institucional = ConexaoCanal(
+                empresa_id=self.empresa, sessao_waha=f"sofia-{uuid4().hex}",
+                canal="whatsapp", provedor="waha", sofia_institucional=True, sofia_ativa=True,
+            )
+            db.add(institucional)
+            db.flush()
+            conversa_sofia = Conversa(
+                empresa_id=self.empresa, conexao_canal_id=institucional.id,
+                canal="whatsapp", identificador=lid, nome="Contato da Sofia",
+            )
+            db.add(conversa_sofia)
             conexao = ConexaoCanal(
                 empresa_id=self.empresa, sessao_waha=sessao, canal="whatsapp", provedor="waha",
                 gerenciada_crm=True, sofia_ativa=False,
@@ -566,11 +578,11 @@ class FollowupAutomaticoTest(unittest.TestCase):
             db.add(conexao)
             db.flush()
             conexao_id = conexao.id
+            conversa_sofia_id = conversa_sofia.id
             db.commit()
 
         chave = "hmac-ficticio-fase5"
         individual = uuid4().hex
-        lid = "900000000000001@lid"
         mensagem_id = f"false_{lid}_{individual}"
         evento = {
             "event": "message", "session": sessao,
@@ -607,6 +619,8 @@ class FollowupAutomaticoTest(unittest.TestCase):
             self.assertEqual((conversa.conexao_canal_id, conversa.status_atendimento), (conexao_id, "aguardando_humano"))
             self.assertEqual((conversa.identificador, conversa.telefone, conversa.nome),
                              (lid, "5511999999999", "Contato fictício"))
+            self.assertEqual(db.get(Conversa, conversa_sofia_id).nome, "Contato da Sofia")
+            self.assertEqual(db.query(Mensagem).filter_by(conversa_id=conversa_sofia_id).count(), 0)
             db.get(ConexaoCanal, conexao_id).operacao_suspensa = True
             db.flush()
             self.assertEqual(resolver_sessao_waha_conversa(

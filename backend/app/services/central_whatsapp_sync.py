@@ -171,6 +171,7 @@ def executar_passo(db, agora=None):
         AND NOT EXISTS (SELECT 1 FROM central_sync_noweb s WHERE s.conexao_id = conexoes_canais.id)
     """)).all():
         agendar_sincronizacao(db, conexao)
+    # O lock de c também serializa a criação da conversa com os webhooks.
     job = db.execute(text("""
         SELECT s.*, n.numero_e164 FROM central_sync_noweb s
         JOIN conexoes_canais c ON c.id = s.conexao_id

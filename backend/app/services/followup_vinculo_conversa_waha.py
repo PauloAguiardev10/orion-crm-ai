@@ -39,6 +39,7 @@ def vincular_conversa_conexao_waha(
             ConexaoCanal.provedor == "waha",
             ConexaoCanal.ativo.is_(True),
         )
+        .with_for_update()
         .first()
     )
 
@@ -64,6 +65,13 @@ def vincular_conversa_conexao_waha(
             return False, "conversa_vinculada_outra_conexao"
 
         return True, "vinculo_existente"
+
+    if db.query(Conversa.id).filter(
+        Conversa.empresa_id == empresa_id, Conversa.canal == "whatsapp",
+        Conversa.conexao_canal_id == conexao_canal_id,
+        Conversa.identificador.in_(aliases_chat(conversa.identificador)),
+    ).first() is not None:
+        return False, "conversa_ja_existe_na_conexao"
 
     conversa.conexao_canal_id = conexao_canal_id
 
