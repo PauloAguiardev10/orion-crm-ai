@@ -141,15 +141,18 @@ class CentralReactTest(unittest.TestCase):
         estado = {"name": "default", "status": "WORKING", "engine": "NOWEB",
                   "config": {"noweb": {"store": {"enabled": True}}}}
         lote = [{"id": f"55119999{i:04d}@c.us", "name": "Contato ficticio"} for i in range(50)]
-        alvo = {"id": "551199991234@c.us", "name": "Encontrado"}
+        alvo = {"id": "551199991234@c.us", "name": " ", "pushName": " Encontrado "}
         with patch.dict(os.environ, {"WAHA_API_URL": "http://waha.invalid", "WAHA_API_KEY": "ficticia"}), patch(
             "app.services.central_whatsapp_contatos.requests.get",
         ) as get:
             get.side_effect = [Mock(status_code=200, json=Mock(return_value=v)) for v in (estado, lote, [alvo])]
             resultado = listar_contatos_waha("default", 0, "encontrado")
-            self.assertEqual(resultado["contatos"][0]["nome"], alvo["name"])
+            self.assertEqual(resultado["contatos"][0]["nome"], "Encontrado")
             self.assertIsNone(resultado["proxima"])
             self.assertEqual([c.kwargs["params"]["offset"] for c in get.call_args_list[1:]], [0, 50])
+            get.side_effect = [Mock(status_code=200, json=Mock(return_value=v)) for v in (estado, [alvo])]
+            resultado = listar_contatos_waha("default", 0, "+55 (11) 9999-1234")
+            self.assertEqual([c["id"] for c in resultado["contatos"]], [alvo["id"]])
 
     def test_citacao_recebida_e_telefone_lid_exigem_vinculo_confirmado(self):
         from app.services.central_whatsapp_citacoes import extrair_citacao_waha

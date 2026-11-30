@@ -107,6 +107,8 @@ function Central({auth}:{auth:Auth}) {
   const [conexao,setConexao]=useState(0);
   const [telefone,setTelefone]=useState("");
   const [contatos,setContatos]=useState<Contato[]>([]);
+  const consultaContatos=useRef<AbortController|null>(null);
+  useEffect(()=>()=>consultaContatos.current?.abort(),[]);
   const [pagina,setPagina]=useState<number|null>(0);
   const [buscaContato,setBuscaContato]=useState("");
   const [encaminhar,setEncaminhar]=useState<Mensagem|null>(null);
@@ -289,11 +291,20 @@ function Central({auth}:{auth:Auth}) {
   }
   async function contatosPagina(inicio:number){
     if(!conexao) return;
+    consultaContatos.current?.abort();
+    const controle=new AbortController();
+    consultaContatos.current=controle;
     try{
-      const r=await json<{contatos:Contato[];proxima:number|null}>(auth,`/conexoes/${conexao}/contatos?deslocamento=${inicio}&busca=${encodeURIComponent(buscaContato)}`);
+      const r=await json<{contatos:Contato[];proxima:number|null}>(auth,`/conexoes/${conexao}/contatos?deslocamento=${inicio}&busca=${encodeURIComponent(buscaContato)}`,{signal:controle.signal});
+      if(controle.signal.aborted)return;
       setContatos(a=>inicio ? [...new Map([...a,...r.contatos].map(c=>[c.id,c])).values()] : r.contatos);
       setPagina(r.proxima);
-    }catch(e){setErro(String(e));}
+    }catch(e){if(!controle.signal.aborted)setErro(String(e));}
+  }
+  function limparConsultaContatos(){
+    consultaContatos.current?.abort();
+    setContatos([]);
+    setPagina(0);
   }
   async function iniciar(){
     try {const r=await json<{id:number}>(auth,"/conversas/iniciar",post({conexao_id:conexao,telefone}));abrir(r.id);setNova(false);}
@@ -376,10 +387,10 @@ function Central({auth}:{auth:Auth}) {
       </select>
       {arquivoHabilitado&&<button aria-pressed={verArquivo} onClick={()=>setVerArquivo(v=>!v)}>{verArquivo?"Mostrar ativas":"Mostrar arquivadas"}</button>}
       {nova&&<section className="nova">
-        <select aria-label="Conexão" value={conexao} onChange={e=>{setConexao(Number(e.target.value));setContatos([]);setPagina(0);}}><option value="0">Escolher conexão</option>{conexoes.map(c=><option key={c.id} value={c.id}>{c.nome}</option>)}</select>
+        <select aria-label="Conexão" value={conexao} onChange={e=>{limparConsultaContatos();setTelefone("");setConexao(Number(e.target.value));}}><option value="0">Escolher conexão</option>{conexoes.map(c=><option key={c.id} value={c.id}>{c.nome}</option>)}</select>
         <input aria-label="Telefone com DDI" placeholder="+55…" value={telefone} onChange={e=>setTelefone(e.target.value)}/>
         <div className="acoes"><button disabled={!conexao||!telefone} onClick={iniciar}>Abrir atendimento</button><button disabled={!conexao||pagina===null} onClick={()=>void contatosPagina(pagina||0)}>{pagina?"Carregar mais":"Consultar contatos"}</button></div>
-        <div className="acoes"><input aria-label="Pesquisar contatos" placeholder="Pesquisar na conexão" value={buscaContato} onChange={e=>{setBuscaContato(e.target.value);setContatos([]);setPagina(0);}}/><button disabled={!conexao} onClick={()=>void contatosPagina(0)}>Pesquisar</button></div>
+        <div className="acoes"><input aria-label="Pesquisar contatos" placeholder="Pesquisar na conexão" value={buscaContato} onChange={e=>{limparConsultaContatos();setBuscaContato(e.target.value);}}/><button disabled={!conexao} onClick={()=>void contatosPagina(0)}>Pesquisar</button></div>
         {contatos.map(c=><div className="linha-contato" key={conexao+":"+c.id}>
           <FotoContato auth={auth} conexao={conexao} contato={c}/>
           <button className="contato" disabled={!c.telefone} onClick={()=>c.telefone&&setTelefone("+"+c.telefone)}>{c.nome||"Contato"} · {c.telefone||"Telefone indisponível"}</button>

@@ -62,6 +62,28 @@ test("mantém rascunho, foco, seleção e rolagem durante eventos e reconexão",
   await page.screenshot({path:info.outputPath("central-orion-confirmacoes.png")});
 });
 
+test("descarta a agenda atrasada ao trocar de conexão",async({page})=>{
+  let liberar!:()=>void;
+  const atraso=new Promise<void>(resolve=>{liberar=resolve;});
+  await page.route("**/api/central-whatsapp/conexoes/1/contatos?*",async route=>{
+    await atraso;
+    await route.fulfill({json:{contatos:[{id:"5511999999999@c.us",nome:"Contato anterior"}],proxima:null}});
+  });
+  await page.goto("/");
+  const central=page.frameLocator("iframe");
+  await central.getByRole("button",{name:"Nova conversa"}).click();
+  const conexao=central.getByRole("combobox",{name:"Conexão",exact:true});
+  await conexao.selectOption("1");
+  const iniciada=page.waitForRequest(r=>r.url().includes("/conexoes/1/contatos?"));
+  await central.getByRole("button",{name:"Consultar contatos"}).click();
+  const consulta=await iniciada;
+  await conexao.selectOption("0");
+  liberar();
+  const resposta=await consulta.response();
+  if(resposta) await resposta.finished();
+  await expect(central.getByText("Contato anterior")).toHaveCount(0);
+});
+
 test("pesquisa contatos e exige autenticação para receber eventos",async({page,request})=>{
   expect((await request.get("/api/central-whatsapp/eventos")).status()).toBe(401);
   await page.goto("/");

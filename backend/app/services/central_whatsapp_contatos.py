@@ -1,5 +1,6 @@
 """Consultas de contatos limitadas à sessão autorizada pelo CRM."""
 
+import re
 from urllib.parse import urlsplit
 
 import requests
@@ -96,6 +97,7 @@ def listar_contatos_waha(sessao, deslocamento, busca="", *, autorizados=None):
             raise ValueError
         encontrados = []
         termo = busca.strip().casefold()
+        termo_telefone = re.sub(r"\D", "", termo) if re.fullmatch(r"[0-9+().\s-]+", termo) else ""
         proxima = deslocamento
         for _ in range(4 if termo else 1):
             resposta = requests.get(
@@ -118,9 +120,11 @@ def listar_contatos_waha(sessao, deslocamento, busca="", *, autorizados=None):
                 if autorizados is not None and chat not in autorizados:
                     continue
                 telefone = telefone_confirmado_contato(item, chat)
-                valor = item.get("name") or item.get("pushname")
-                nome = valor[:150] if isinstance(valor, str) else None
-                if not termo or termo in (nome or "").casefold() or termo.lstrip("+") in (telefone or ""):
+                nomes = [item.get(campo) for campo in ("name", "pushname", "pushName")]
+                nomes = [valor.strip() for valor in nomes if isinstance(valor, str) and valor.strip()]
+                nome = nomes[0][:150] if nomes else None
+                if (not termo or any(termo in valor.casefold() for valor in nomes)
+                        or (termo_telefone and termo_telefone in (telefone or ""))):
                     encontrados.append({"id": chat, "telefone": telefone, "nome": nome})
             proxima = proxima + 50 if len(contatos) == 50 and proxima < 100000 else None
             if encontrados or proxima is None:
@@ -155,7 +159,6 @@ def obter_foto_contato_cadastrado(sessao, chat):
 
 
 def telefone_confirmado_contato(dados, chat):
-    import re
     chat = chat_canonico(chat)
     id_contato = chat_canonico(dados.get("id"))
     if id_contato == chat and chat.endswith("@c.us"):
