@@ -84,6 +84,26 @@ test("descarta a agenda atrasada ao trocar de conexão",async({page})=>{
   await expect(central.getByText("Contato anterior")).toHaveCount(0);
 });
 
+test("pesquisa percorre páginas vazias e agrega resultados até o fim",async({page})=>{
+  const offsets:number[]=[];
+  await page.route("**/api/central-whatsapp/conexoes/1/contatos?*",async route=>{
+    const offset=Number(new URL(route.request().url()).searchParams.get("deslocamento"));
+    offsets.push(offset);
+    const contatos=offset===200?[]:[{id:`5511999999${offset?99:98}@c.us`,nome:offset?"João Final":"João Inicial",telefone:"5511999999999",salvo:true}];
+    await route.fulfill({json:{contatos,proxima:offset<400?offset+200:null}});
+  });
+  await page.goto("/");
+  const central=page.frameLocator("iframe");
+  await central.getByRole("button",{name:"Nova conversa"}).click();
+  await central.getByRole("combobox",{name:"Conexão",exact:true}).selectOption("1");
+  await central.getByRole("textbox",{name:"Pesquisar contatos"}).fill("joao");
+  await central.getByRole("button",{name:"Pesquisar",exact:true}).click();
+  await expect(central.getByRole("button",{name:/^João Inicial/})).toBeVisible();
+  await expect(central.getByRole("button",{name:/^João Final/})).toBeVisible();
+  await expect(central.getByText("Consultando a agenda…")).toHaveCount(0);
+  expect(offsets).toEqual([0,200,400]);
+});
+
 test("ACK via SSE substitui o relógio sem inserir outra mensagem",async({page,request})=>{
   await page.goto("/");
   const central=page.frameLocator("iframe");

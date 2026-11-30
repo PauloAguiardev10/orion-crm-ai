@@ -223,6 +223,35 @@ class CentralReactTest(unittest.TestCase):
             resultado = listar_contatos_waha("default", 0, "+55 (11) 9999-1234")
             self.assertEqual([c["id"] for c in resultado["contatos"]], [alvo["id"]])
 
+    def test_agenda_de_cinco_mil_pagina_todos_os_resultados_nas_duas_engines(self):
+        from app.services.central_whatsapp_contatos import listar_contatos_waha
+
+        agenda = [{"id": f"5511900{i:05d}@c.us", "name": "Contato"} for i in range(5000)]
+        for indice in (2, 312, 4999):
+            agenda[indice].update(name="João da Silva", isMyContact=indice != 312)
+        for engine in ("NOWEB", "WEBJS"):
+            with self.subTest(engine=engine):
+                def get(url, **kwargs):
+                    if "/api/sessions/" in url:
+                        return Mock(status_code=200, json=Mock(return_value={
+                            "name": "default", "status": "WORKING", "engine": engine,
+                            "config": {"noweb": {"store": {"enabled": engine == "NOWEB"}}},
+                        }))
+                    inicio = kwargs["params"]["offset"]
+                    return Mock(status_code=200, json=Mock(return_value=agenda[inicio:inicio + 50]))
+
+                with patch.dict(os.environ, {"WAHA_API_URL": "http://waha.invalid", "WAHA_API_KEY": "ficticia"}), patch(
+                    "app.services.central_whatsapp_contatos.requests.get", side_effect=get,
+                ):
+                    cursor = 0
+                    resultados = []
+                    while cursor is not None:
+                        pagina = listar_contatos_waha("default", cursor, "joao da silva")
+                        cursor = pagina["proxima"]
+                        resultados.extend(pagina["contatos"])
+                    self.assertEqual([c["id"] for c in resultados], [agenda[i]["id"] for i in (2, 312, 4999)])
+                    self.assertEqual([c["salvo"] for c in resultados], [True, False, True])
+
     def test_citacao_recebida_e_telefone_lid_exigem_vinculo_confirmado(self):
         from app.services.central_whatsapp_citacoes import extrair_citacao_waha
         from app.services.central_whatsapp_contatos import telefone_confirmado_contato

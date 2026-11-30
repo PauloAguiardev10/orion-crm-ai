@@ -49,16 +49,22 @@ def registrar_mensagem(
             )
 
     if mensagem_id_externo:
-        from app.services.waha_identificadores import aliases_mensagem
+        from app.services.waha_identificadores import aliases_chat, aliases_mensagem, ids_waha_no_chat
 
         ids = aliases_mensagem(mensagem_id_externo) if conversa.canal == "whatsapp" else (mensagem_id_externo,)
-        existente = (
-            db.query(Mensagem)
-            .filter(
+        consulta = db.query(Mensagem).filter(
                 Mensagem.empresa_id == empresa_id,
                 Mensagem.conversa_id == conversa_id,
-                Mensagem.mensagem_id_externo.in_(ids),
+        )
+        if conversa.canal == "whatsapp" and from_me is False and conexao_canal_id is not None and sessao_waha:
+            ids = ids_waha_no_chat(mensagem_id_externo, aliases_chat(conversa.identificador), saida=False)
+            consulta = consulta.filter(
+                Mensagem.from_me.is_(False),
+                Mensagem.conexao_canal_id.is_(None) | (Mensagem.conexao_canal_id == conexao_canal_id),
+                Mensagem.sessao_waha.is_(None) | (Mensagem.sessao_waha == sessao_waha),
             )
+        existente = (
+            consulta.filter(Mensagem.mensagem_id_externo.in_(ids))
             .order_by((Mensagem.mensagem_id_externo == mensagem_id_externo).desc())
             .first()
         )

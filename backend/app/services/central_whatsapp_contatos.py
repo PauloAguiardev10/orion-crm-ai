@@ -1,6 +1,7 @@
 """Consultas de contatos limitadas à sessão autorizada pelo CRM."""
 
 import re
+from unicodedata import normalize, combining
 from urllib.parse import urlsplit
 
 import requests
@@ -70,6 +71,10 @@ def baixar_foto_verificada(foto):
     raise ValueError("foto_indisponivel")
 
 
+def _texto_busca(valor):
+    return "".join(c for c in normalize("NFD", valor.casefold()) if not combining(c))
+
+
 def listar_contatos_waha(sessao, deslocamento, busca="", *, autorizados=None):
     from urllib.parse import quote
 
@@ -91,14 +96,16 @@ def listar_contatos_waha(sessao, deslocamento, busca="", *, autorizados=None):
         if isinstance(engine, dict):
             engine = engine.get("engine")
         if (dados.get("name") != rota.sessao or dados.get("status") != "WORKING"
-                or engine != "NOWEB" or config.get("noweb", {}).get("store", {}).get("enabled") is not True):
+                or engine not in ("NOWEB", "WEBJS")
+                or (engine == "NOWEB" and config.get("noweb", {}).get("store", {}).get("enabled") is not True)):
             raise ValueError
         if sessao.startswith("orion-waha:") and (config.get("metadata") or {}).get("orionSessao") != sessao:
             raise ValueError
         encontrados = []
-        termo = busca.strip().casefold()
+        termo = _texto_busca(busca.strip())
         termo_telefone = re.sub(r"\D", "", termo) if re.fullmatch(r"[0-9+().\s-]+", termo) else ""
         proxima = deslocamento
+        paginas = set()
         for _ in range(4 if termo else 1):
             resposta = requests.get(
                 rota.origem + "/api/contacts/all", headers=rota.headers,
@@ -111,6 +118,10 @@ def listar_contatos_waha(sessao, deslocamento, busca="", *, autorizados=None):
             contatos = resposta.json()
             if not isinstance(contatos, list) or len(contatos) > 50:
                 raise ValueError
+            assinatura = tuple(str(item.get("id")) for item in contatos if isinstance(item, dict))
+            if assinatura and assinatura in paginas:
+                raise ValueError
+            paginas.add(assinatura)
             for item in contatos:
                 if not isinstance(item, dict) or item.get("isMe") or item.get("isGroup"):
                     continue
@@ -123,11 +134,15 @@ def listar_contatos_waha(sessao, deslocamento, busca="", *, autorizados=None):
                 nomes = [item.get(campo) for campo in ("name", "pushname", "pushName")]
                 nomes = [valor.strip() for valor in nomes if isinstance(valor, str) and valor.strip()]
                 nome = nomes[0][:150] if nomes else None
-                if (not termo or any(termo in valor.casefold() for valor in nomes)
+                if (not termo or any(termo in _texto_busca(valor) for valor in nomes)
                         or (termo_telefone and termo_telefone in (telefone or ""))):
-                    encontrados.append({"id": chat, "telefone": telefone, "nome": nome})
-            proxima = proxima + 50 if len(contatos) == 50 and proxima < 100000 else None
-            if encontrados or proxima is None:
+                    salvo = item.get("isMyContact")
+                    encontrados.append({"id": chat, "telefone": telefone, "nome": nome,
+                                        "salvo": salvo if type(salvo) is bool else None})
+            if len(contatos) == 50 and proxima >= 100000:
+                raise ValueError
+            proxima = proxima + 50 if len(contatos) == 50 else None
+            if proxima is None:
                 break
         return {"contatos": encontrados, "proxima": proxima}
     except (ConfiguracaoWahaInvalida, requests.RequestException, AttributeError, ValueError):

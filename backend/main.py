@@ -1,4 +1,6 @@
+import hashlib
 import json
+import logging
 import os
 import random
 import re
@@ -1322,9 +1324,13 @@ async def webhook_waha_instancia(instancia: str, request: Request, payload: dict
         )
     ):
         raise HTTPException(401, "Assinatura WAHA invalida")
-    return await run_in_threadpool(
+    resultado = await run_in_threadpool(
         processar_webhook_waha, {**payload, "session": sessao}, True,
     )
+    logging.getLogger(__name__).info(
+        "waha_resultado status=%s motivo=%s", resultado.get("status"), resultado.get("motivo"),
+    )
+    return resultado
 
 
 async def autenticar_webhook_waha(request: Request) -> bool:
@@ -1411,23 +1417,26 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
     if not isinstance(dados_internos, dict):
         dados_internos = {}
 
-    print(
-        "[WAHA WEBHOOK]",
-        {
-            "event": evento,
-            "message_id": mensagem_id,
-            "from": mensagem.get("from"),
-            "fromMe": mensagem.get("fromMe"),
-            "_data_id": (
-                dados_internos.get("id")
-                if isinstance(dados_internos, dict)
-                else None
-            ),
-        },
-        flush=True,
-    )
+    from app.services.waha_identificadores import chat_canonico, chat_no_id_mensagem, id_individual_waha
+    from app.services.followup_destinatario_service import chat_id_whatsapp_valido
 
-    from app.services.waha_identificadores import chat_canonico, chat_no_id_mensagem
+    if (autenticado is True and evento in ("message", "message.any")
+            and mensagem.get("fromMe") is False and isinstance(payload.get("session"), str)
+            and payload["session"].startswith(PREFIXO)):
+        from app.services.followup_ids_waha import extrair_id_resposta_waha
+
+        mensagem_id = extrair_id_resposta_waha(mensagem, aceitar_aliases=True) or mensagem_id
+        chat_do_id = chat_canonico(chat_no_id_mensagem(mensagem_id, False))
+        chave = dados_internos.get("key")
+        if (chat_do_id is None and mensagem_id and isinstance(chave, dict)
+                and chave.get("fromMe") is False and chave.get("id") == mensagem_id):
+            chat_do_id = chat_canonico(chave.get("remoteJid"))
+        origem = mensagem.get("from")
+        if (not isinstance(origem, str) or not origem.strip()) and chat_id_whatsapp_valido(chat_do_id):
+            mensagem = {**mensagem, "from": chat_do_id}
+    id_log = id_individual_waha(mensagem_id) or mensagem_id
+    correlacao = hashlib.sha256(id_log.encode(errors="surrogatepass")).hexdigest()[:16] if id_log else "-"
+    logging.getLogger(__name__).info("waha_evento tipo=%s id_hash=%s assinado=%s", evento, correlacao, autenticado is True)
 
     if autenticado is True and evento in ("message", "message.any") and mensagem.get("fromMe") is True:
         mensagem = dict(mensagem)
@@ -1707,10 +1716,7 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
             finally:
                 db_recuperacao.close()
 
-        print(
-            f"[WAHA WEBHOOK] mensagem duplicada ignorada: {mensagem_id}",
-            flush=True,
-        )
+        logging.getLogger(__name__).info("waha_duplicada id_hash=%s", correlacao)
         return {
             "status": "ignorado",
             "motivo": "mensagem_duplicada",
@@ -1768,6 +1774,12 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
 
     if resultado.get("status") == "mensagem_duplicada":
         return {
+        if autenticado is True and sessao.startswith(PREFIXO):
+            logging.getLogger(__name__).warning(
+                "waha_processamento_falhou empresa_id=%s conexao_id=%s id_hash=%s",
+                empresa_id, conexao_id, correlacao,
+            )
+            raise HTTPException(503, "processamento_waha_indisponivel")
             "status": "ignorado",
             "motivo": "mensagem_duplicada",
             "estado_processamento": resultado.get(

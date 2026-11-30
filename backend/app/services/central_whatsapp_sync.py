@@ -112,6 +112,7 @@ def _avancar_chat(db, conexao, cursor, numero):
     pagina = sincronizar_conversa_noweb(
         db, conexao, conversa.id, pagina=True, deslocamento=cursor.get("mensagens", 0),
         ate=cursor["ate"], desde=desde, captura=captura, chat_waha=chat,
+        recuperar_apos=anterior.ate if anterior is not None else None,
     )
     if pagina["proxima"] is not None:
         if pagina["assinatura"] == cursor.get("assinatura_mensagens"):

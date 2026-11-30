@@ -175,7 +175,8 @@ def aliases_contato(contato, identificador):
 
 
 def sincronizar_conversa_noweb(db, conexao, conversa_id, *, exigir_contato_confirmado=False,
-                              deslocamento=0, ate=None, pagina=False, desde=None, captura=None, chat_waha=None):
+                              deslocamento=0, ate=None, pagina=False, desde=None, captura=None, chat_waha=None,
+                              recuperar_apos=None):
     def agendar_midia(registro, ident):
         from app.services.central_whatsapp_eventos_mensagem import aplicar_eventos_pendentes
 
@@ -273,7 +274,9 @@ def sincronizar_conversa_noweb(db, conexao, conversa_id, *, exigir_contato_confi
         registro = Mensagem(
             empresa_id=conversa.empresa_id, conversa_id=conversa.id,
             cliente_id=conversa.cliente_id, conexao_canal_id=conexao.id,
-            remetente="historico", from_me=saida, texto=texto[:4096], criado_em=criado,
+            remetente="historico_recuperado" if not saida and recuperar_apos is not None
+            and timestamp > recuperar_apos else "historico",
+            from_me=saida, texto=texto[:4096], criado_em=criado,
             mensagem_id_externo=ident, sessao_waha=conexao.sessao_waha,
             status_processamento="concluida", tipo="midia" if tem_midia else "texto",
             status_envio=status,

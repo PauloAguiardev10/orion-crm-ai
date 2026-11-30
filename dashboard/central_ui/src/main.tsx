@@ -6,7 +6,7 @@ import {EstadoMensagem, Icone} from "./icones";
 
 type Chat = {id:number; nome?:string; telefone?:string; identificador:string; ultima_mensagem?:string; ultima_mensagem_em?:string; ultima_mensagem_id?:number; ultimo_tipo?:string; ultima_recebida_id?:number; ultima_lida_id?:number; nao_lidas?:number; central_arquivada?:boolean; digitando?:boolean; pode_assumir?:boolean; pode_supervisionar?:boolean; sofia_institucional?:boolean; operacao_suspensa?:boolean; humano_assumiu?:boolean; especialista_id?:number; responsavel_nome?:string; conexao_canal_id?:number; status_atendimento?:string};
 type Mensagem = {id:number; texto?:string; autor_nome?:string; remetente?:string; criado_em?:string; from_me?:boolean; status_envio?:string; status_processamento?:string; participante?:string; encaminhada?:boolean; citacao?:string; tipo?:string; central_eventos?:Record<string,{texto?:string}>; tem_anexo?:boolean; midia_tipo?:string};
-type Contato = {id:string; nome?:string; telefone?:string};
+type Contato = {id:string; nome?:string; telefone?:string; salvo?:boolean|null};
 type Conexao = {id:number; nome:string};
 type Detalhes = Record<string, string|number|null>;
 const emojis = ["😀","🙂","👍","🙏","❤️","🎉","✅","👋","😊","🙌","🤝","📎"];
@@ -114,6 +114,7 @@ function Central({auth}:{auth:Auth}) {
   const consultaContatos=useRef<AbortController|null>(null);
   useEffect(()=>()=>consultaContatos.current?.abort(),[]);
   const [pagina,setPagina]=useState<number|null>(0);
+  const [buscandoContatos,setBuscandoContatos]=useState(false);
   const [buscaContato,setBuscaContato]=useState("");
   const [encaminhar,setEncaminhar]=useState<Mensagem|null>(null);
   const [encaminharDestino,setEncaminharDestino]=useState(0);
@@ -208,7 +209,7 @@ function Central({auth}:{auth:Auth}) {
   },[mensagens,anteriores,selecionada,escopo,chat?.id]);
   useEffect(()=>{
     if(!selecionada) return;
-    const ultima=mensagens.filter(m=>!m.from_me&&m.remetente==="cliente").reduce((max,m)=>Math.max(max,m.id),0);
+    const ultima=mensagens.filter(m=>!m.from_me&&["cliente","historico_recuperado"].includes(m.remetente||"")).reduce((max,m)=>Math.max(max,m.id),0);
     if(ultima && ultima>(chat?.ultima_lida_id||0)) void json(auth,`/conversas/${selecionada}/leitura`,post({mensagem_id:ultima})).catch(()=>undefined);
   },[auth,selecionada,mensagens,chat?.ultima_lida_id]);
   useEffect(()=>{
@@ -298,15 +299,26 @@ function Central({auth}:{auth:Auth}) {
     consultaContatos.current?.abort();
     const controle=new AbortController();
     consultaContatos.current=controle;
+    setBuscandoContatos(true);
+    setErro("");
     try{
-      const r=await json<{contatos:Contato[];proxima:number|null}>(auth,`/conexoes/${conexao}/contatos?deslocamento=${inicio}&busca=${encodeURIComponent(buscaContato)}`,{signal:controle.signal});
-      if(controle.signal.aborted)return;
-      setContatos(a=>inicio ? [...new Map([...a,...r.contatos].map(c=>[c.id,c])).values()] : r.contatos);
-      setPagina(r.proxima);
-    }catch(e){if(!controle.signal.aborted)setErro(String(e));}
+      let deslocamento:number|null=inicio;
+      while(deslocamento!==null){
+        const atual=deslocamento;
+        const r:{contatos:Contato[];proxima:number|null}=await json(auth,`/conexoes/${conexao}/contatos?deslocamento=${atual}&busca=${encodeURIComponent(buscaContato)}`,{signal:controle.signal});
+        if(controle.signal.aborted)return;
+        if(r.proxima!==null&&r.proxima<=atual) throw new Error("A pesquisa retornou uma página repetida.");
+        setContatos(a=>atual ? [...new Map([...a,...r.contatos].map(c=>[c.id,c])).values()] : r.contatos);
+        setPagina(r.proxima);
+        if(!buscaContato.trim()) break;
+        deslocamento=r.proxima;
+      }
+    }catch(e){if(!controle.signal.aborted)setErro("Consulta de contatos interrompida. "+String(e));}
+    finally{if(!controle.signal.aborted)setBuscandoContatos(false);}
   }
   function limparConsultaContatos(){
     consultaContatos.current?.abort();
+    setBuscandoContatos(false);
     setContatos([]);
     setPagina(0);
   }
@@ -393,11 +405,12 @@ function Central({auth}:{auth:Auth}) {
       {nova&&<section className="nova">
         <select aria-label="Conexão" value={conexao} onChange={e=>{limparConsultaContatos();setTelefone("");setConexao(Number(e.target.value));}}><option value="0">Escolher conexão</option>{conexoes.map(c=><option key={c.id} value={c.id}>{c.nome}</option>)}</select>
         <input aria-label="Telefone com DDI" placeholder="+55…" value={telefone} onChange={e=>setTelefone(e.target.value)}/>
-        <div className="acoes"><button disabled={!conexao||!telefone} onClick={iniciar}>Abrir atendimento</button><button disabled={!conexao||pagina===null} onClick={()=>void contatosPagina(pagina||0)}>{pagina?"Carregar mais":"Consultar contatos"}</button></div>
-        <div className="acoes"><input aria-label="Pesquisar contatos" placeholder="Pesquisar na conexão" value={buscaContato} onChange={e=>{limparConsultaContatos();setBuscaContato(e.target.value);}}/><button disabled={!conexao} onClick={()=>void contatosPagina(0)}>Pesquisar</button></div>
+        <div className="acoes"><button disabled={!conexao||!telefone} onClick={iniciar}>Abrir atendimento</button><button disabled={!conexao||pagina===null||buscandoContatos} onClick={()=>void contatosPagina(pagina||0)}>{pagina?"Carregar mais":"Consultar contatos"}</button></div>
+        <div className="acoes"><input aria-label="Pesquisar contatos" placeholder="Pesquisar na conexão" value={buscaContato} onChange={e=>{limparConsultaContatos();setBuscaContato(e.target.value);}}/><button disabled={!conexao||buscandoContatos} onClick={()=>void contatosPagina(0)}>Pesquisar</button></div>
+        {buscandoContatos&&<small role="status">Consultando a agenda…</small>}
         {contatos.map(c=><div className="linha-contato" key={conexao+":"+c.id}>
           <FotoContato auth={auth} conexao={conexao} contato={c}/>
-          <button className="contato" disabled={!c.telefone} onClick={()=>c.telefone&&setTelefone("+"+c.telefone)}>{c.nome||"Contato"} · {c.telefone||"Telefone indisponível"}</button>
+          <button className="contato" disabled={!c.telefone} onClick={()=>c.telefone&&setTelefone("+"+c.telefone)}>{c.nome||"Contato"} · {c.telefone||"Telefone indisponível"}{c.salvo===true?" · Salvo":c.salvo===false?" · Não salvo":""}</button>
         </div>)}
       </section>}
       <div className="linhas">

@@ -41,15 +41,17 @@ def registrar_midia_recebida(db, *, empresa_id, conexao_id, sessao, chat_id, men
     registro, criado = registrar_mensagem(
         db, empresa_id=empresa_id, conversa_id=conversa.id, remetente="cliente", from_me=False,
         cliente_id=conversa.cliente_id, mensagem_id_externo=mensagem_id,
+        conexao_canal_id=conexao.id, sessao_waha=sessao,
         texto=legenda[:4096] if isinstance(legenda, str) else "",
         criado_em=data_mensagem_waha(payload),
     )
-    if registro.remetente != "cliente" or registro.from_me is not False:
+    if registro.remetente not in ("cliente", "historico", "historico_recuperado") or registro.from_me is not False:
         return "id_mensagem_em_conflito"
     if criado:
         registro.conexao_canal_id = conexao.id
         registro.sessao_waha = sessao
-        registro.tipo = "midia"
+        if registro.tipo != "excluida":
+            registro.tipo = "midia"
         conversa.atualizado_em = func.now()
     registro_id = registro.id
     db.commit()

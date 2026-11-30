@@ -82,12 +82,12 @@ def listar_conversas(
                  ) AS pode_assumir,
                COALESCE(responsavel.nome, titular.nome) AS vendedor_nome,
                (SELECT MAX(m.id) FROM mensagens m WHERE {ESCOPO_MENSAGEM}
-                AND m.from_me IS FALSE AND m.remetente = 'cliente') AS ultima_recebida_id,
+                AND m.from_me IS FALSE AND m.remetente IN ('cliente', 'historico_recuperado')) AS ultima_recebida_id,
                (SELECT l.ultima_mensagem_id FROM central_conversa_leitura l
                 WHERE l.empresa_id = c.empresa_id AND l.conversa_id = c.id
                   AND l.usuario_id = :usuario_id) AS ultima_lida_id,
                (SELECT COUNT(*) FROM mensagens m WHERE {ESCOPO_MENSAGEM}
-                AND m.from_me IS FALSE AND m.remetente = 'cliente'
+                AND m.from_me IS FALSE AND m.remetente IN ('cliente', 'historico_recuperado')
                 AND m.id > COALESCE((SELECT l.ultima_mensagem_id FROM central_conversa_leitura l
                     WHERE l.empresa_id = c.empresa_id AND l.conversa_id = c.id
                       AND l.usuario_id = :usuario_id), 0)) AS nao_lidas,
@@ -252,7 +252,7 @@ def registrar_leitura(db, *, identidade, conversa_id, mensagem_id):
         INSERT INTO central_conversa_leitura (empresa_id, usuario_id, conversa_id, ultima_mensagem_id)
         SELECT c.empresa_id, :usuario_id, c.id, m.id
         FROM autorizada c JOIN mensagens m ON {ESCOPO_MENSAGEM}
-        WHERE m.id = :mensagem_id AND m.from_me IS FALSE AND m.remetente = 'cliente'
+        WHERE m.id = :mensagem_id AND m.from_me IS FALSE AND m.remetente IN ('cliente', 'historico_recuperado')
         ON CONFLICT (empresa_id, usuario_id, conversa_id) DO UPDATE
           SET ultima_mensagem_id = GREATEST(central_conversa_leitura.ultima_mensagem_id,
                                            EXCLUDED.ultima_mensagem_id)

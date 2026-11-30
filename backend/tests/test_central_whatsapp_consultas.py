@@ -700,6 +700,12 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
         ids = self.db.query(Mensagem.mensagem_id_externo).filter_by(conversa_id=conversa.id).all()
         self.assertEqual({r[0] for r in ids}, {primeira["id"], nova["id"]})
         self.assertEqual(len(ids), 2)
+        recuperada = self.db.query(Mensagem).filter_by(
+            conversa_id=conversa.id, mensagem_id_externo=nova["id"],
+        ).one()
+        self.assertEqual(recuperada.remetente, "historico_recuperado")
+        lista = self.consultar("conversas", self.admin).json()
+        self.assertEqual(next(c for c in lista if c["id"] == conversa.id)["nao_lidas"], 1)
         self.assertIsNone(self.db.query(FollowupAgendamento.id).filter_by(conversa_id=conversa.id).first())
 
     def test_sync_comercial_retoma_cursor_com_contato_vazio(self):
@@ -1237,6 +1243,73 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
         outro_chat = "5511000000001@c.us"
         with patch.dict(os.environ, {
             "ORION_WAHA_HISTORICO_MIDIAS_ATIVO": "0", "ORION_CENTRAL_WHATSAPP_MIDIA_ATIVA": "1",
+    def test_webhook_comercial_sem_from_reconhece_chat_pelo_id_e_persiste_midia_sem_arquivo(self):
+        import main
+
+        conexao = self.db.get(ConexaoCanal, self.compartilhada)
+        instancia = f"entrada_{uuid4().hex}"
+        sessao = alias_waha(instancia, "default")
+        conexao.sessao_waha = sessao
+        conexao.gerenciada_crm = True
+        self.db.commit()
+        chat = "5511999900111@c.us"
+        id_waha = "false_5511999900111@s.whatsapp.net_RECUPERACAO1"
+        evento = {"event": "message.any", "session": sessao, "payload": {
+            "id": id_waha, "_data": {"key": {"id": "RECUPERACAO1"}},
+            "fromMe": False, "hasMedia": True, "timestamp": 1760000000,
+        }}
+
+        def abrir():
+            return Session(bind=self.db.get_bind(), join_transaction_mode="create_savepoint")
+
+        with patch.dict(os.environ, {
+            **configuracao_waha({instancia: ["default"]}),
+            "ORION_CENTRAL_WHATSAPP_MIDIA_ATIVA": "1",
+            "ORION_WAHA_HISTORICO_MIDIAS_ATIVO": "0",
+        }), patch.object(main, "SessionLocal", side_effect=abrir):
+            self.assertEqual(main.processar_webhook_waha(evento, True)["motivo"], "arquivo_indisponivel")
+            self.assertEqual(main.processar_webhook_waha(
+                {**evento, "event": "message", "payload": {
+                    **evento["payload"], "id": "RECUPERACAO1",
+                    "_data": {"key": {"id": "RECUPERACAO1", "remoteJid": chat, "fromMe": False}},
+                }},
+                True,
+            )["motivo"], "arquivo_indisponivel")
+        conversa = self.db.query(Conversa).filter_by(
+            empresa_id=self.empresa, conexao_canal_id=conexao.id, identificador=chat,
+        ).one()
+        registro = self.db.query(Mensagem).filter_by(conversa_id=conversa.id).one()
+        self.assertEqual((registro.mensagem_id_externo, registro.tipo, registro.midia_url), (id_waha, "midia", None))
+
+    def test_webhook_comercial_sinaliza_falha_transitoria_do_texto_e_aceita_retentativa(self):
+        import main
+        from fastapi import HTTPException
+
+        conexao = self.db.get(ConexaoCanal, self.compartilhada)
+        instancia = f"retry_{uuid4().hex}"
+        sessao = alias_waha(instancia, "default")
+        conexao.sessao_waha = sessao
+        conexao.gerenciada_crm = True
+        self.db.commit()
+        id_waha = f"false_5511999900222@s.whatsapp.net_{uuid4().hex}"
+        evento = {"event": "message.any", "session": sessao, "payload": {
+            "id": id_waha, "fromMe": False, "body": "Texto fictício",
+        }}
+        def abrir():
+            return Session(bind=self.db.get_bind(), join_transaction_mode="create_savepoint")
+
+        with patch.dict(os.environ, configuracao_waha({instancia: ["default"]})), patch.object(
+            main, "SessionLocal", side_effect=abrir,
+        ), patch.object(main, "obter_telefone_real_waha", return_value=None), patch.object(
+            main, "receber_mensagem", side_effect=[{"erro": "simulado"}, {"status": "mensagem_duplicada"}],
+        ) as receber:
+            with self.assertRaises(HTTPException) as falha:
+                main.processar_webhook_waha(evento, True)
+            self.assertEqual(falha.exception.status_code, 503)
+            self.assertEqual(main.processar_webhook_waha(evento, True)["motivo"], "mensagem_duplicada")
+            self.assertEqual(receber.call_count, 2)
+            self.assertEqual(receber.call_args.args[0].identificador, "5511999900222@c.us")
+
         }), patch("app.services.central_whatsapp_midia_entrada.baixar_midia_waha", side_effect=ValueError):
             self.assertEqual(registrar_midia_recebida(self.db, **dados), "arquivo_indisponivel")
             self.assertEqual(registrar_saida_aplicativo(
