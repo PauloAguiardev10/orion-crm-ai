@@ -1,6 +1,7 @@
 """Importa somente o historico explicitamente solicitado de uma conversa existente."""
 
 import json
+import logging
 import os
 from hashlib import sha256
 
@@ -18,6 +19,9 @@ from app.services.waha_destino import PREFIXO, ConfiguracaoWahaInvalida, resolve
 from app.services.waha_gestao_transporte import extrair_numero_conta
 from app.services.waha_identificadores import aliases_chat, aliases_mensagem, chat_canonico, chat_no_id_mensagem, jid_noweb
 from app.services.central_whatsapp_ack import ACKS
+
+
+logger = logging.getLogger(__name__)
 
 
 class NumeroNowebDivergente(ValueError):
@@ -52,7 +56,8 @@ def catalogo_comercial_ativo(sessao):
     return isinstance(autorizadas, list) and sessao in autorizadas
 
 
-def _consultar_noweb(cliente, rota, caminho, params=None, *, aceitar_ausente=False, timeout=(3, 8)):
+def _consultar_noweb(cliente, rota, caminho, params=None, *, aceitar_ausente=False,
+                    aceitar_contato_vazio=False, timeout=(3, 8)):
     try:
         resposta = cliente.get(rota.origem + caminho, headers=rota.headers, params=params,
                                timeout=timeout, allow_redirects=False)
@@ -64,10 +69,18 @@ def _consultar_noweb(cliente, rota, caminho, params=None, *, aceitar_ausente=Fal
         return None
     if resposta.status_code != 200:
         raise ErroConsultaNoweb(f"noweb_http_{resposta.status_code}")
+    if resposta.content == b"":
+        if caminho == "/api/contacts" and aceitar_contato_vazio:
+            logger.debug("noweb_resposta_vazia em /api/contacts")
+            return None
+        raise ErroConsultaNoweb("noweb_resposta_vazia")
     try:
-        return resposta.json()
-    except ValueError as erro:
-        raise ErroConsultaNoweb("noweb_dados_incompativeis") from erro
+        dados = resposta.json()
+    except ValueError:
+        raise ErroConsultaNoweb("noweb_json_invalido") from None
+    if caminho == "/api/contacts" and not isinstance(dados, dict):
+        raise ErroConsultaNoweb("noweb_dados_incompativeis")
+    return dados
 
 
 def _rota_noweb(http, sessao, numero_esperado=None):
@@ -113,7 +126,7 @@ def assinatura_pagina(ids):
 
 
 def obter_pagina_noweb(sessao_logica, identificador, *, deslocamento=0, ate=None,
-                      pagina=False, desde=None, numero_esperado=None):
+                      pagina=False, desde=None, numero_esperado=None, aceitar_contato_vazio=False):
     from app.services.central_whatsapp_midia import midia_ativa
 
     agendar_anexos = pagina and midia_ativa()
@@ -131,7 +144,8 @@ def obter_pagina_noweb(sessao_logica, identificador, *, deslocamento=0, ate=None
             })
             contato = None if grupo else _consultar_noweb(http, rota, "/api/contacts", {
                 "session": rota.sessao, "contactId": chat_canonico(identificador),
-            }, aceitar_ausente=numero_esperado is not None)
+            }, aceitar_ausente=numero_esperado is not None,
+                aceitar_contato_vazio=aceitar_contato_vazio and numero_esperado is not None)
     except (NumeroNowebDivergente, ErroConsultaNoweb):
         raise
     except (requests.RequestException, ConfiguracaoWahaInvalida, ValueError, AttributeError, TypeError) as erro:

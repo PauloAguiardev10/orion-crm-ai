@@ -86,6 +86,7 @@ def _avancar_chat(db, conexao, cursor, numero):
     captura = obter_pagina_noweb(
         sessao, chat, pagina=True, deslocamento=cursor.get("mensagens", 0),
         ate=cursor["ate"], desde=desde, numero_esperado=numero,
+        aceitar_contato_vazio=completo,
     )
     _, contato, grupo, _, _ = captura
     if not completo and not grupo and not contato_confirma_chat(contato, chat):
@@ -202,6 +203,7 @@ def executar_passo(db, agora=None):
         codigo = str(erro) if isinstance(erro, ValueError) and str(erro) in {
             "contato_noweb_nao_confirmado", "conversa_noweb_ambigua",
             "paginacao_mensagens_repetida", "paginacao_catalogo_repetida", "catalogo_noweb_invalido",
+            "historico_noweb_invalido",
             "numero_noweb_divergente",
         } else erro.codigo if isinstance(erro, ErroConsultaNoweb) else "noweb_dados_incompativeis"
         if codigo in {"contato_noweb_nao_confirmado", "conversa_noweb_ambigua"}:

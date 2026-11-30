@@ -15,6 +15,38 @@ with patch.dict(os.environ, {"DATABASE_URL": "sqlite://", "PYTHON_DOTENV_DISABLE
 
 
 class CentralReactTest(unittest.TestCase):
+    def test_respostas_da_consulta_noweb(self):
+        from requests import Response
+        from app.services.central_whatsapp_historico_noweb import ErroConsultaNoweb, _consultar_noweb
+
+        rota = SimpleNamespace(origem="https://waha.invalid", headers={})
+        contato = "/api/contacts"
+        casos = (
+            (contato, 200, b"", True, None, None),
+            (contato, 404, b"", False, None, None),
+            (contato, 200, b"", False, None, "noweb_resposta_vazia"),
+            (contato, 200, b" ", True, None, "noweb_json_invalido"),
+            (contato, 200, b"null", True, None, "noweb_dados_incompativeis"),
+            (contato, 200, b'{"id":"5511999900111@c.us"}', True, {"id": "5511999900111@c.us"}, None),
+            ("/api/sessions/default", 200, b"", True, None, "noweb_resposta_vazia"),
+            ("/api/default/chats", 200, b"", True, None, "noweb_resposta_vazia"),
+            ("/api/default/chats/chat/messages", 200, b"", True, None, "noweb_resposta_vazia"),
+        )
+        for caminho, status, corpo, permissivo, esperado, codigo in casos:
+            with self.subTest(caminho=caminho, status=status, corpo=corpo):
+                resposta = Response()
+                resposta.status_code = status
+                resposta._content = corpo
+                http = Mock()
+                http.get.return_value = resposta
+                opcoes = {"aceitar_contato_vazio": permissivo, "aceitar_ausente": caminho == contato}
+                if codigo:
+                    with self.assertRaises(ErroConsultaNoweb) as erro:
+                        _consultar_noweb(http, rota, caminho, **opcoes)
+                    self.assertEqual(erro.exception.codigo, codigo)
+                else:
+                    self.assertEqual(_consultar_noweb(http, rota, caminho, **opcoes), esperado)
+
     def test_fotos_noweb_usam_campos_distintos_e_grupo_autorizado(self):
         from app.services.central_whatsapp_contatos import obter_foto_contato_cadastrado, obter_foto_grupo_waha
 

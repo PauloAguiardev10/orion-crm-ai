@@ -628,6 +628,93 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
         self.assertEqual(len(ids), 2)
         self.assertIsNone(self.db.query(FollowupAgendamento.id).filter_by(conversa_id=conversa.id).first())
 
+    def test_sync_comercial_retoma_cursor_com_contato_vazio(self):
+        import json
+        from unittest.mock import Mock
+        from requests import Response
+        from app.services.central_whatsapp_historico_noweb import ErroConsultaNoweb
+        from app.services.central_whatsapp_sync import _avancar_chat, agendar_sincronizacao
+
+        conexao = self.db.get(ConexaoCanal, self.privada)
+        instancia = f"sync_{uuid4().hex}"
+        sessao = alias_waha(instancia, "default")
+        conexao.sessao_waha = sessao
+        chat = "5511999900111@c.us"
+        numero = "5511999900222"
+        instante = 1760000000
+        conversa = self.db.get(Conversa, self.direta)
+        conversa.identificador = chat
+        conversa.nome = "Nome cadastrado"
+        for outra in (self.atribuida, self.fora):
+            self.db.get(Conversa, outra).identificador = chat
+        existente = self.criar(Mensagem(
+            empresa_id=self.empresa, conversa_id=conversa.id, conexao_canal_id=conexao.id,
+            remetente="historico", from_me=False, texto="Texto cadastrado", tipo="midia",
+            mensagem_id_externo=f"false_{chat}_anterior", sessao_waha=sessao,
+            midia_url="fixture:anterior.pdf", status_processamento="concluida",
+        ))
+        self.db.flush()
+        estado = {"name": "default", "status": "WORKING", "engine": "NOWEB",
+                  "config": {"noweb": {"store": {"enabled": True}}, "metadata": {"orionSessao": sessao}},
+                  "me": {"id": numero + "@c.us"}}
+        anterior = {"id": existente.mensagem_id_externo, "from": chat, "fromMe": False,
+                    "body": "Texto repetido", "timestamp": instante - 2, "hasMedia": True}
+        nova = {**anterior, "id": f"false_{chat}_nova", "body": "Nova mensagem", "hasMedia": False}
+        offsets = []
+        contato = Response()
+        contato.status_code = 200
+        contato._content = b""
+
+        def get(url, **opcoes):
+            if "/api/sessions/" in url:
+                return Mock(status_code=200, json=Mock(return_value=estado))
+            if url.endswith("/api/contacts"):
+                self.assertEqual(opcoes["params"], {"session": "default", "contactId": chat})
+                return contato
+            offset = opcoes["params"]["offset"]
+            offsets.append(offset)
+            return Mock(status_code=200, json=Mock(return_value=[anterior, nova] if offset == 50 else []))
+
+        cursor = {"chats": [chat], "ate": instante, "mensagens": 50, "catalogo": 100,
+                  "assinatura_mensagens": "pagina-anterior"}
+        ambiente = {
+            **configuracao_waha({instancia: ["default"]}),
+            "ORION_WAHA_PAREAMENTO_CONTATOS": json.dumps({sessao: [chat]}),
+            "ORION_WAHA_CATALOGO_COMERCIAL": "[]", "ORION_CENTRAL_WHATSAPP_MIDIA_ATIVA": "0",
+        }
+        ddl = (Path(__file__).resolve().parents[1] / "migrations" / "20261202_central_sync_noweb.sql").read_text()
+        self.db.connection().exec_driver_sql(ddl.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
+        with patch.dict(os.environ, ambiente), patch(
+            "app.services.central_whatsapp_historico_noweb.requests.Session",
+        ) as http:
+            http.return_value.__enter__.return_value.get.side_effect = get
+            with self.assertRaises(ErroConsultaNoweb) as vazio_restrito:
+                _avancar_chat(self.db, conexao, cursor, "+" + numero)
+            self.assertEqual(vazio_restrito.exception.codigo, "noweb_resposta_vazia")
+            contato.status_code = 404
+            with self.assertRaisesRegex(ValueError, "^contato_noweb_nao_confirmado$"):
+                _avancar_chat(self.db, conexao, cursor, "+" + numero)
+            self.assertEqual(cursor["mensagens"], 50)
+            self.assertEqual(self.db.query(Mensagem).filter_by(conversa_id=conversa.id).count(), 1)
+
+            with patch.dict(os.environ, {"ORION_WAHA_CATALOGO_COMERCIAL": json.dumps([sessao])}):
+                agendar_sincronizacao(self.db, conexao)
+                contato.status_code = 200
+                _avancar_chat(self.db, conexao, cursor, "+" + numero)
+                self.assertEqual(cursor["mensagens"], 100)
+                self.assertEqual(conversa.nome, "Nome cadastrado")
+                self.assertIsNone(conversa.telefone)
+                contato._content = json.dumps({"id": chat, "name": "Outro nome"}).encode()
+                _avancar_chat(self.db, conexao, cursor, "+" + numero)
+
+        self.assertEqual(offsets, [50, 50, 50, 100])
+        self.assertEqual(cursor, {"chats": [], "ate": instante, "catalogo": 100})
+        self.assertEqual(conversa.nome, "Nome cadastrado")
+        self.assertEqual(conversa.telefone, chat.split("@")[0])
+        self.assertEqual((existente.texto, existente.midia_url), ("Texto cadastrado", "fixture:anterior.pdf"))
+        self.assertEqual(self.db.query(Mensagem).filter_by(conversa_id=conversa.id).count(), 2)
+        self.assertEqual(self.db.query(Mensagem).filter(Mensagem.conversa_id.in_([self.atribuida, self.fora])).count(), 0)
+
     def test_sync_apenas_um_worker_processa_por_vez(self):
         from app.services.central_whatsapp_sync import executar_passo, LOCK_SYNC_NOWEB
 
