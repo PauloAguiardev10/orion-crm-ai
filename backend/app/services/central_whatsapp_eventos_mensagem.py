@@ -60,13 +60,14 @@ def sincronizar_evento_mensagem(db, evento):
     if mensagem is None:
         db.execute(text("""
             DELETE FROM central_eventos_mensagem_pendentes
-            WHERE conexao_id = :conexao AND registrado_em < now() - interval '7 days'
+            WHERE conexao_id = :conexao AND NOT congelado
+              AND registrado_em < now() - interval '7 days'
         """), {"conexao": conexao.id})
         db.execute(text("""
             INSERT INTO central_eventos_mensagem_pendentes
                 (conexao_id, alvo, chave, tipo, instante, corpo)
             VALUES (:conexao,:alvo,:chave,:tipo,:instante,:corpo)
-            ON CONFLICT (conexao_id, alvo, chave) DO UPDATE
+            ON CONFLICT (conexao_id, alvo, chave, congelado) DO UPDATE
               SET tipo=EXCLUDED.tipo, instante=EXCLUDED.instante, corpo=EXCLUDED.corpo
               WHERE central_eventos_mensagem_pendentes.tipo <> 'message.revoked'
                 AND (EXCLUDED.tipo = 'message.revoked'
@@ -96,7 +97,7 @@ def aplicar_eventos_pendentes(db, mensagem, alvo):
     bloquear_evento(db, mensagem.conexao_canal_id, alvo)
     itens = db.execute(text("""
         DELETE FROM central_eventos_mensagem_pendentes
-        WHERE conexao_id = :conexao AND alvo = :alvo
+        WHERE conexao_id = :conexao AND alvo = :alvo AND NOT congelado
         RETURNING tipo, chave, instante, corpo, registrado_em >= now() - interval '7 days' AS vigente
     """), {"conexao": mensagem.conexao_canal_id, "alvo": alvo}).mappings().all()
     for item in sorted(itens, key=lambda i: i["instante"]):

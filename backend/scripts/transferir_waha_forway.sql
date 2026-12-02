@@ -1,4 +1,8 @@
 \set ON_ERROR_STOP on
+\if :{?mensagens_revisadas}
+\else
+\set mensagens_revisadas ''
+\endif
 SELECT :'acao' IN ('suspender_b', 'suspender_a', 'transferir', 'reverter') AS valida
 \gset
 \if :valida
@@ -12,6 +16,7 @@ SET LOCAL row_security = off;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 SELECT set_config('orion.transferencia_acao', :'acao', true);
+SELECT length(set_config('orion.mensagens_revisadas', :'mensagens_revisadas', true));
 
 DO $$
 DECLARE
@@ -26,6 +31,8 @@ DECLARE
     existe boolean;
     conversas bigint;
     mensagens bigint;
+    revisadas text[] := string_to_array(current_setting('orion.mensagens_revisadas'), ',');
+    pendentes text[];
 BEGIN
     -- Mesma ordem do cadastro: empresa antes da capacidade.
     PERFORM 1 FROM public.empresas WHERE id = 1 AND status = 'ativa' FOR UPDATE;
@@ -54,25 +61,55 @@ BEGIN
     IF comercial.operacao_suspensa IS DISTINCT FROM true OR comercial.pareamento_waha_pendente IS DISTINCT FROM false
     THEN RAISE EXCEPTION 'Suspenda a origem e drene o processamento antes da troca'; END IF;
 
-    IF EXISTS (SELECT FROM public.central_eventos_mensagem_pendentes WHERE conexao_id = 6)
-       OR EXISTS (SELECT FROM public.central_ack_pendente WHERE conexao_id = 6 AND sessao = origem)
-       OR EXISTS (SELECT FROM public.central_sync_midias WHERE conexao_id = 6 AND sessao = origem AND NOT concluido)
-       OR EXISTS (
-           SELECT FROM public.mensagens m
+    IF acao = 'reverter' AND (
+          EXISTS (SELECT FROM public.central_eventos_mensagem_pendentes WHERE conexao_id = 6 AND NOT congelado)
+          OR EXISTS (SELECT FROM public.central_ack_pendente WHERE conexao_id = 6 AND sessao = a)
+          OR EXISTS (SELECT FROM public.central_sync_midias WHERE conexao_id = 6 AND sessao = a AND NOT concluido)
+       ) THEN RAISE EXCEPTION 'Trabalho pendente no piloto A: reconciliar antes de reverter'; END IF;
+
+    SELECT COALESCE(array_agg(item ORDER BY item), ARRAY[]::text[])
+    INTO pendentes
+    FROM (
+           SELECT CASE WHEN m.sessao_waha IS NULL OR m.sessao_waha = b
+                       THEN m.id::text || ':' || m.xmin::text ELSE 'sessao_divergente' END AS item
+           FROM public.mensagens m
            LEFT JOIN public.conversas c ON c.id = m.conversa_id AND c.empresa_id = m.empresa_id
            WHERE m.empresa_id = 1 AND (m.conexao_canal_id = 6 OR c.conexao_canal_id = 6)
              AND (m.status_processamento IN ('recebida', 'processando')
                   OR m.status_envio = 'timeout_envio_inconclusivo')
-       )
-       OR EXISTS (
+           FOR UPDATE OF m
+    ) fila;
+    IF EXISTS (SELECT FROM unnest(revisadas) AS r(item) WHERE item !~ '^[1-9][0-9]*:[0-9]+$')
+       OR pendentes IS DISTINCT FROM ARRAY(SELECT item FROM unnest(revisadas) AS r(item) ORDER BY item)
+    THEN RAISE EXCEPTION 'Mensagens pendentes divergem da revisao por ID e xmin da #6'; END IF;
+
+    IF EXISTS (
            SELECT FROM public.followup_agendamentos f JOIN public.conversas c
                 ON c.id = f.conversa_id AND c.empresa_id = f.empresa_id
            WHERE f.empresa_id = 1 AND c.conexao_canal_id = 6
              AND f.status IN ('pendente', 'processando', 'inconclusivo')
        )
-    THEN RAISE EXCEPTION 'Trabalho pendente na #6: reconciliar antes de trocar'; END IF;
+    THEN RAISE EXCEPTION 'Follow-up pendente na #6: reconciliar antes de trocar'; END IF;
+    IF EXISTS (
+        SELECT FROM public.leads l JOIN public.conversas c
+          ON c.id = l.conversa_id AND c.empresa_id = l.empresa_id
+        WHERE l.empresa_id = 1 AND c.conexao_canal_id = 6
+          AND l.entrada_followup_em IS NOT NULL
+          AND l.status IN ('Em atendimento', 'Aguardando resposta')
+          AND c.humano_assumiu IS NOT TRUE
+          AND COALESCE(c.etapa, '') NOT IN ('aguardando_humano', 'encaminhar', 'finalizado')
+          AND COALESCE(c.status_atendimento, '') NOT IN (
+              'aguardando_humano', 'aguardando_atendimento_humano', 'em_atendimento_humano', 'finalizado'
+          )
+    ) THEN RAISE EXCEPTION 'Lead historico da #6 pode voltar a agendar Follow-up'; END IF;
 
     IF acao = 'transferir' THEN
+        IF NOT EXISTS (
+            SELECT FROM pg_constraint
+            WHERE conrelid = 'public.central_eventos_mensagem_pendentes'::regclass
+              AND contype = 'p'
+              AND pg_get_constraintdef(oid) = 'PRIMARY KEY (conexao_id, alvo, chave, congelado)'
+        ) THEN RAISE EXCEPTION 'Finalize a instalacao da chave de eventos antes da transferencia'; END IF;
         SELECT empresa_id, nome_conexao, sessao_waha, canal, provedor, ativo, gerenciada_crm,
                sofia_institucional, sofia_ativa, operacao_suspensa, pareamento_waha_pendente
         INTO teste FROM public.conexoes_canais WHERE id = 7;
@@ -111,6 +148,10 @@ BEGIN
         -- O worker descarta cursores cujo alias diverge da conexao. Imobilize este ate a volta.
         UPDATE public.central_sync_noweb SET executar_em = 'infinity'
         WHERE conexao_id = 6 AND empresa_id = 1 AND sessao = b;
+        UPDATE public.central_eventos_mensagem_pendentes SET congelado = true
+        WHERE conexao_id = 6 AND NOT congelado;
+        UPDATE public.central_ack_pendente SET congelado = true
+        WHERE empresa_id = 1 AND conexao_id = 6 AND sessao = b AND NOT congelado;
         DELETE FROM public.waha_capacidade WHERE sessao_crm = b AND conexao_id = 6;
         UPDATE public.waha_capacidade SET conexao_id = 6 WHERE sessao_crm = a AND conexao_id = 7;
         IF NOT FOUND THEN RAISE EXCEPTION 'Reserva A nao transferida'; END IF;

@@ -49,7 +49,7 @@ def aplicar_ack_pendente(db, empresa_id, sessao, mensagem_id):
     parametros = {"empresa": empresa_id, "conexao": conexao.id, "sessao": sessao, "mensagens": ids}
     acks = db.execute(text("""
         DELETE FROM central_ack_pendente WHERE empresa_id = :empresa AND conexao_id = :conexao
-          AND sessao = :sessao AND mensagem_waha = ANY(:mensagens)
+          AND sessao = :sessao AND mensagem_waha = ANY(:mensagens) AND NOT congelado
         RETURNING ack
     """), parametros).scalars().all()
     if acks:
@@ -122,15 +122,16 @@ def _aplicar_ack(db, conexao, mensagem_id, ack, *, guardar=False):
         # A retenção evita crescimento indefinido com ACKs de saídas externas.
         db.execute(text("""
             DELETE FROM central_ack_pendente
-            WHERE empresa_id = :empresa AND conexao_id = :conexao
-              AND registrado_em < now() - interval '7 days'
-        """), {"empresa": conexao.empresa_id, "conexao": conexao.id})
+            WHERE empresa_id = :empresa AND conexao_id = :conexao AND sessao = :sessao
+              AND NOT congelado AND registrado_em < now() - interval '7 days'
+        """), {"empresa": conexao.empresa_id, "conexao": conexao.id, "sessao": conexao.sessao_waha})
         db.execute(text("""
             INSERT INTO central_ack_pendente (empresa_id, conexao_id, sessao, mensagem_waha, ack)
             VALUES (:empresa, :conexao, :sessao, :mensagem, :ack)
             ON CONFLICT (empresa_id, sessao, mensagem_waha) DO UPDATE
                 SET ack = EXCLUDED.ack, registrado_em = now()
             WHERE central_ack_pendente.conexao_id = EXCLUDED.conexao_id
+              AND NOT central_ack_pendente.congelado
               AND (CASE central_ack_pendente.ack WHEN 1 THEN 1 WHEN -1 THEN 2
                         WHEN 2 THEN 3 WHEN 3 THEN 4 ELSE 5 END) < :prioridade
         """), {"empresa": conexao.empresa_id, "conexao": conexao.id, "sessao": conexao.sessao_waha,

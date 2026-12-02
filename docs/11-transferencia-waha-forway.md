@@ -4,6 +4,8 @@ Procedimento para a empresa 1, conexão **WhatsApp - Paulo** e especialista 6. A
 
 ## Antes da janela
 
+Para usar o congelamento, instale a [migração e os serviços em duas etapas](#instalação-e-isolamento-dos-webhooks) antes da transferência.
+
 1. Confirme a autorização para a janela e defina quem controla WAHA, webhooks, fila de entrada e PostgreSQL. Reserve interlocutores e um grupo controlado para homologação. Qualquer envio real de teste requer autorização explícita.
 2. Confirme a versão e a edição do WEBJS na VPS, o alias em `config.metadata.orionSessao` e a autenticação HMAC de cada rota `/webhook/waha/piloto_a` e `/webhook/waha/piloto_b`. O nome físico `default` é compartilhado entre as instâncias e não identifica a origem. Preserve o armazenamento próprio do piloto B para reversão. Confirme A em `SCAN_QR_CODE` sem conta pareada e valide que B pertence à conta autorizada da #6.
 3. Confirme a cópia restaurada em PostgreSQL temporário informada pela operação em `/opt/orion-backups/pre_troca_webjs_20261202_022331/banco.dump`. Registre a referência do backup e faça um novo ponto de segurança se a base tiver avançado. As 72 conversas e 6.293 mensagens são a referência do backup.
@@ -42,13 +44,23 @@ psql -X -v acao=suspender_b -f backend/scripts/transferir_waha_forway.sql
 ```
 
 3. Pare apenas a sessão física `default` no piloto B pela gestão WAHA e confirme `STOPPED`. Preserve seu login e descarte somente reentregas antigas cuja reconciliação tenha sido comprovada. Em caso de timeout, consulte a sessão e o registro de ingresso antes de repetir a ação. Mantenha a barreira de B também depois da troca.
-4. Repita as verificações de identidade, reservas, histórico e pendências com a operação já suspensa. Em caso de pendência, reconcilie na sessão de origem. ACKs e mídias se vinculam ao alias original. Eventos de edição, reação e exclusão antecipados têm vínculo com a conexão, sem alias na tabela, e precisam ser drenados antes da troca. Separe para investigação qualquer envio inconclusivo e não retransmita automaticamente.
+4. Repita as verificações com a operação já suspensa. Execute o diagnóstico abaixo e confronte cada linha pendente com logs de requisição, correlação por ID, resultado do transporte e comprovação de que a operação foi drenada. Registre operador, fonte e conclusão por linha no chamado. Somente depois disso monte a lista separada por vírgulas de pares `id:xmin` da coluna `revisao`, incluindo linhas históricas que permanecem com seu estado original. O script trava essas mensagens e exige que a lista revisada corresponda ao conjunto atual. Um estado ou linha que mudou exige nova revisão. Follow-ups pendentes e mensagens pendentes atribuídas a outro alias bloqueiam a troca.
 
 ```sh
-psql -X -v acao=transferir -f backend/scripts/transferir_waha_forway.sql
+psql -X -f backend/scripts/diagnosticar_filas_waha_forway.sql
 ```
 
-5. Confirme após o `COMMIT` que A pertence à #6, B não está em `waha_capacidade`, a #7 não existe, a #6 está suspensa e com pareamento pendente e os totais da #6 são os registrados na janela. O cursor NOWEB e seus chats continuam no banco. O script pausa o próximo processamento do cursor até a reversão.
+   - `processando` com `aceito_waha`, `enviada_waha` ou `lida_waha` tem evidência de transporte já registrada. Verifique se a execução terminou e preserve cada estado. Aceite HTTP, envio e leitura são evidências distintas.
+   - Em `recebida` ou `processando` com resultado nulo, confira remetente, direção, IDs e logs. Uma entrada gravada não prova que a Sofia a processou. Uma saída sem resultado pode ter sido interrompida antes ou depois de chamar a WAHA. A idade da linha serve para triagem. Compare com requisições e workers em voo.
+   - Para `timeout_envio_inconclusivo`, procure o ID WAHA ou o ID prévio e a mesma conta, conversa e direção no piloto B. Se a evidência não fechar, mantenha o estado inconclusivo e registre o caso. Não reaproveite a chave de envio nem retransmita. A proteção da Central pode bloquear novas saídas na mesma conversa, inclusive no piloto A. Use outra conversa controlada para o primeiro teste de envio.
+   - Para ACKs, compare a chave armazenada, a origem B e o alvo. Só encaminhe para processamento um evento autêntico com alvo inequívoco e estado compatível. Estado já atingido, resultado nulo, zero candidatos ou múltiplos candidatos exigem revisão separada. O diagnóstico procura correspondência exata e não trata um possível alias como prova de entrega. Durante a quarentena, mantenha os ACKs restantes em B.
+   - Para edições, reações e exclusões, confirme a origem no log ou evento autenticado e o alvo em B. O registro pendente legado não guarda o alias. Sem comprovação de origem e alvo, mantenha-o congelado para revisão manual, inclusive após a reversão. Nenhuma edição ou exclusão histórica deve ser aplicada por inferência.
+
+```sh
+psql -X -v acao=transferir -v "mensagens_revisadas=$ORION_MENSAGENS_REVISADAS" +  -f backend/scripts/transferir_waha_forway.sql
+```
+
+5. Confirme após o `COMMIT` que A pertence à #6, B não está em `waha_capacidade`, a #7 não existe e a #6 segue suspensa com pareamento pendente. Compare os totais de histórico e filas antes e depois. O cursor NOWEB fica pausado. As mídias de B ficam fora da seleção do worker enquanto o alias divergir, com estado, erro, tentativas e agendamento preservados. Os ACKs e eventos históricos ficam congelados, mesmo depois de reativar B.
 6. Com B parado, pareie o mesmo número no QR exibido para a **#6**. Confirme `WORKING` e o número em canal restrito. Use **Confirmar número** na Central, ou `POST /api/central-whatsapp/conexoes/6/confirmar-numero` com autenticação de gestão da empresa 1. Essa operação compara a conta da WAHA com o vínculo de número já registrado e reativa a #6 após a confirmação. Mantenha acesso comercial restrito até concluir a prova. Se a conta divergir ou a confirmação recusar, suspenda a sessão A, mantenha o ingresso fechado e investigue ou reverta.
 7. Libere a entrada autêntica de A para o teste supervisionado. Preserve o registro de eventos da janela por alias e por ID original. Separe tráfego antigo e só reconcilie eventos cuja conta, chat e mensagem tenham correspondência inequívoca. Mantenha B isolado durante todo o piloto.
 
@@ -79,8 +91,57 @@ Se o banco ainda apontar para B, mantenha A isolado e retome B pelo fluxo existe
 
 ```sh
 psql -X -v acao=suspender_a -f backend/scripts/transferir_waha_forway.sql
-psql -X -v acao=reverter -f backend/scripts/transferir_waha_forway.sql
+psql -X -v acao=reverter -v "mensagens_revisadas=$ORION_MENSAGENS_REVISADAS" +  -f backend/scripts/transferir_waha_forway.sql
 ```
 
-3. O `COMMIT` reinsere a reserva B para a #6, retira A do catálogo e volta a programar o cursor NOWEB. O procedimento preserva os registros WEBJS e o alias em cada mensagem. A #7 continua removida. Se a reversão abortar por pendência ou conflito, mantenha o piloto suspenso e resolva a causa antes de repetir.
+3. O `COMMIT` reinsere a reserva B para a #6, retira A do catálogo e volta a programar o cursor NOWEB. O procedimento preserva os registros WEBJS e o alias em cada mensagem. As mídias ficam elegíveis quando B for reativado. Os ACKs e o evento legado permanecem consultáveis e protegidos contra consumo, sobrescrita e expiração. Para recuperar um efeito no histórico, confirme origem, alvo e estado e use apenas a evidência autêntica no fluxo de B. A #7 continua removida. Pendências do piloto A ou divergências na lista revisada bloqueiam a reversão.
 4. Inicie B com o armazenamento original. Repare o pareamento se necessário e confirme o mesmo número pela Central. Valide que as mensagens recebidas em A continuam visíveis, que a mídia histórica abre e que os eventos recentes de B chegam corretamente. Só reabra o atendimento depois de verificar a janela e o histórico. A reversão usa a base corrente e mantém os registros posteriores ao backup.
+
+## Instalação e isolamento dos webhooks
+
+1. Rode o diagnóstico antes de instalar a migração. Ele aceita o esquema anterior. Além das 89 mensagens, confira a seção de leads históricos. Zero agendamentos na fila é insuficiente quando há leads antigos com data de entrada que o scheduler ainda pode avaliar. O script bloqueia a troca e a reversão se encontrar esses candidatos da #6. Mantenha a configuração do scheduler das demais conexões.
+
+```sh
+psql -X -f backend/scripts/diagnosticar_filas_waha_forway.sql
+```
+
+Mantenha a saída em canal restrito. Ela lista IDs WAHA e chaves de correlação necessárias para comparar com os logs, sem incluir texto das mensagens.
+
+2. No proxy que recebe o webhook, isole somente `/webhook/waha/piloto_a` e `/webhook/waha/piloto_b`. Se a VPS usar Nginx, adicione as localizações abaixo ao bloco do host de ingresso. Inclua o caso com barra final. Valide a precedência no proxy instalado e confirme que as instâncias não conseguem chegar ao FastAPI por um endereço que contorne a barreira.
+
+```nginx
+location = /webhook/waha/piloto_a  { add_header Retry-After 60 always; return 503; }
+location = /webhook/waha/piloto_a/ { add_header Retry-After 60 always; return 503; }
+location = /webhook/waha/piloto_b  { add_header Retry-After 60 always; return 503; }
+location = /webhook/waha/piloto_b/ { add_header Retry-After 60 always; return 503; }
+```
+
+```sh
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+Confirme o `503` apenas nos dois pilotos e o acesso normal à rota institucional `/webhook/waha` ou ao alias institucional identificado no inventário. A barreira não deve responder com sucesso ao tráfego rejeitado. A política de retentativas da WAHA depende da instalação e não substitui captura durável. Registre o último evento aceito, incluindo hora UTC, alias e ID. Drene requisições já aceitas e bloqueie novos envios da #6. Mantenha a autenticação HMAC separada por instância.
+
+3. Após autorização, aplique a migração aditiva. A chave anterior continua apta a atender os escritores antigos durante o deploy.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f backend/migrations/20261205_central_eventos_congelados.sql
+```
+
+4. Publique a versão aprovada usando o processo de deploy já estabelecido. Atualize todas as réplicas que executam o FastAPI ou os workers da Central. Use atualização gradual com verificação de saúde para preservar o atendimento institucional. Se a instalação tiver apenas uma instância e não suportar atualização gradual, combine uma janela de deploy separada antes de prosseguir. Confirme a saúde e o SHA de todos os processos e confira o webhook institucional sem enviar mensagens reais por conta própria. Depois de retirar todos os escritores antigos, finalize a chave.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE public.central_eventos_mensagem_pendentes
+    DROP CONSTRAINT central_eventos_mensagem_pendentes_pkey,
+    ADD CONSTRAINT central_eventos_mensagem_pendentes_pkey
+        PRIMARY KEY USING INDEX central_eventos_mensagem_chave_congelado;
+COMMIT;
+SQL
+```
+
+5. Execute o diagnóstico novamente e siga a [transferência](#transferência). Só abra a rota A após confirmar o pareamento e o número, e mantenha B bloqueado. Retire apenas as duas regras de A, valide e recarregue o proxy. Comece com um contato controlado sem pendência anterior de envio e registre os IDs do primeiro recebimento, do envio autorizado e dos ACKs.
+6. Para reconciliar a janela, compare eventos represados e mensagens da conta no WhatsApp ou em consultas de leitura às instâncias com as linhas do Orion. Use hora UTC, alias original, direção, chat, ID e participante. Deduplicate a lista de reconciliação antes de liberar qualquer evento. Eventos B atrasados devem permanecer em B. Reentregue apenas um evento original autenticado ao próprio alias ativo, após identificar que falta no CRM e verificar sua ordem. Nunca remapeie a origem para A. Se a mesma mensagem tiver IDs diferentes em A e B ou se a captura estiver incompleta, revise manualmente e mantenha o uso comercial fechado até resolver a lacuna. Para reverter, aplique a mesma barreira a A e só reabra B depois de conferir a janela anterior de B e a janela de A.

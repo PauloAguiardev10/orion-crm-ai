@@ -64,13 +64,19 @@ def executar_midia(db, agora=None):
     job = db.execute(text("""
         SELECT j.*, n.numero_e164 FROM central_sync_midias j
         JOIN waha_numeros_verificados n ON n.conexao_id = j.conexao_id
+        JOIN conexoes_canais c ON c.id = j.conexao_id AND c.empresa_id = j.empresa_id
+            AND c.sessao_waha = j.sessao
         WHERE NOT j.concluido AND j.executar_em <= :agora
+          AND c.ativo AND c.gerenciada_crm AND NOT c.sofia_institucional
+          AND NOT c.operacao_suspensa AND NOT c.pareamento_waha_pendente
+          AND c.canal = 'whatsapp' AND c.provedor = 'waha'
         ORDER BY j.executar_em, j.mensagem_id LIMIT 1 FOR UPDATE OF j SKIP LOCKED
     """), {"agora": agora}).mappings().first()
     if not job:
         return False
     falhas = job["falhas"]
     erro = None
+    conexao_bloqueada = False
     sessao, chat = job["sessao"], job["chat"]
     autorizado = destinatario_noweb_valido(sessao, chat) and (
         catalogo_comercial_ativo(sessao) or chat in chats_autorizados_noweb(sessao)
@@ -79,7 +85,10 @@ def executar_midia(db, agora=None):
         try:
             nome, mime, dados = _recuperar(job)
             # A rede não mantém bloqueios na conexão ou conversa.
-            registro = _mensagem(db, job, bloquear=True) if _conexao(db, job, bloquear=True) else None
+            if not _conexao(db, job, bloquear=True):
+                return False
+            conexao_bloqueada = True
+            registro = _mensagem(db, job, bloquear=True)
             if registro is not None:
                 registro.midia_url = guardar_midia(job["empresa_id"], nome, dados)
                 registro.midia_tipo = mime
@@ -96,6 +105,8 @@ def executar_midia(db, agora=None):
             erro = "midia_download_indisponivel"
         if erro:
             falhas += 1
+    if not conexao_bloqueada and not _conexao(db, job, bloquear=True):
+        return False
     db.execute(text("""
         UPDATE central_sync_midias SET falhas=:falhas, erro=:erro, concluido=:concluido,
             executar_em=:quando WHERE mensagem_id=:id

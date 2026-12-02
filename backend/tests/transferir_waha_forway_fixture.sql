@@ -10,6 +10,7 @@ CREATE TABLE conexoes_canais (
 );
 CREATE TABLE conversas (
     id integer PRIMARY KEY, empresa_id integer, conexao_canal_id integer, identificador text,
+    humano_assumiu boolean, etapa text, status_atendimento text,
     UNIQUE (empresa_id, id),
     FOREIGN KEY (empresa_id, conexao_canal_id) REFERENCES conexoes_canais (empresa_id, id)
 );
@@ -21,6 +22,7 @@ CREATE TABLE mensagens (
     FOREIGN KEY (empresa_id, conversa_id) REFERENCES conversas (empresa_id, id)
 );
 CREATE TABLE followup_agendamentos (empresa_id integer, conversa_id integer, status text);
+CREATE TABLE leads (id integer, empresa_id integer, conversa_id integer, entrada_followup_em timestamptz, status text);
 CREATE TABLE waha_capacidade (
     sessao_crm text PRIMARY KEY, conexao_id integer UNIQUE REFERENCES conexoes_canais ON DELETE RESTRICT
 );
@@ -28,10 +30,11 @@ CREATE TABLE waha_numeros_verificados (
     conexao_id integer UNIQUE REFERENCES conexoes_canais ON DELETE RESTRICT, numero_e164 text UNIQUE
 );
 CREATE TABLE central_eventos_mensagem_pendentes (
-    conexao_id integer REFERENCES conexoes_canais ON DELETE CASCADE
+    conexao_id integer REFERENCES conexoes_canais ON DELETE CASCADE,
+    alvo text, chave text, corpo text, PRIMARY KEY (conexao_id, alvo, chave)
 );
 CREATE TABLE central_ack_pendente (
-    conexao_id integer REFERENCES conexoes_canais ON DELETE CASCADE, sessao text
+    conexao_id integer REFERENCES conexoes_canais ON DELETE CASCADE, sessao text, empresa_id integer
 );
 CREATE TABLE central_sync_midias (
     conexao_id integer REFERENCES conexoes_canais ON DELETE CASCADE, sessao text, concluido boolean
@@ -51,7 +54,7 @@ UPDATE conexoes_canais SET sofia_institucional = true, sofia_ativa = true WHERE 
 UPDATE conexoes_canais SET operacao_suspensa = true, pareamento_waha_pendente = true WHERE id = 7;
 INSERT INTO waha_capacidade SELECT sessao_waha, id FROM conexoes_canais WHERE id IN (6, 7, 8);
 INSERT INTO waha_numeros_verificados VALUES (6, '+15550000006');
-INSERT INTO conversas VALUES (60, 1, 6, '15550000100@c.us');
+INSERT INTO conversas (id, empresa_id, conexao_canal_id, identificador) VALUES (60, 1, 6, '15550000100@c.us');
 INSERT INTO mensagens
 VALUES (600, 1, 6, 60, 'orion-waha:piloto_b:default', 'false_15550000100@s.whatsapp.net_X',
         'concluida', 'lida_waha', 'midia-fixture');
