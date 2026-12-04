@@ -1,6 +1,6 @@
 import re
 
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from app.models.models import Conversa, FollowupAgendamento, Mensagem
@@ -113,7 +113,24 @@ def reservar_mensagem_central(
                 Mensagem.from_me.is_(True),
                 or_(
                     Mensagem.status_envio.is_(None),
-                    Mensagem.status_envio == "timeout_envio_inconclusivo",
+                    (Mensagem.status_envio == "timeout_envio_inconclusivo")
+                    & ~(
+                        Mensagem.status_processamento.is_not_distinct_from("processando")
+                        & Mensagem.mensagem_id_waha.is_(None)
+                        & text("""
+                            EXISTS (
+                                SELECT 1 FROM public.central_liberacoes_envio l
+                                WHERE l.empresa_id = mensagens.empresa_id
+                                  AND l.conversa_id = mensagens.conversa_id
+                                  AND l.mensagem_id = mensagens.id
+                                  AND l.conexao_id = :conexao_atual
+                                  AND l.conexao_id = mensagens.conexao_canal_id
+                                  AND l.sessao_origem = mensagens.sessao_waha
+                                  AND l.sessao_destino = :sessao_atual
+                            )
+                        """).bindparams(conexao_atual=destino["conexao_canal_id"],
+                                       sessao_atual=destino["sessao"])
+                    ),
                 ),
             )
             .first()
