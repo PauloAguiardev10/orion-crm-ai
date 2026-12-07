@@ -14,6 +14,7 @@ from urllib.parse import quote
 import requests
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field, PrivateAttr
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.agents.sdr_agent import (
@@ -23,6 +24,7 @@ from app.agents.sdr_agent import (
 )
 from app.database.database import SessionLocal, engine
 from app.services.empresa_context_service import carregar_contexto_empresa
+from app.services.notificacoes_comerciais import enfileirar_notificacoes
 from app.services.waha_destino import (
     PREFIXO, ConfiguracaoWahaInvalida, alias_waha, resolver_waha,
 )
@@ -173,6 +175,7 @@ class MensagemRequest(BaseModel):
     _criado_em_waha: datetime | None = PrivateAttr(default=None)
     _conexao_waha_id: int | None = PrivateAttr(default=None)
     _sessao_waha: str | None = PrivateAttr(default=None)
+    _sessao_notificacao: str | None = PrivateAttr(default=None)
     _citacao_waha: str | None = PrivateAttr(default=None)
     _identidade_comercial_waha = PrivateAttr(default=None)
     _anuncio_ctwa_id: str | None = PrivateAttr(default=None)
@@ -299,35 +302,6 @@ def montar_alerta_lead_comercial(conversa, analise, nome_empresa):
         f"Prioridade: {analise['prioridade'].capitalize()}\n"
         f"Score: {analise['score']}\n\n"
         "Lead aguardando atendimento no CRM."
-    )
-
-
-
-def obter_destinatario_notificacao(db, empresa_id):
-    """
-    Retorna o destinatario interno da empresa.
-    Preserva o LID existente da Forway e isola tenants.
-    """
-    if empresa_id == 1:
-        lid_forway = obter_lid_luciano()
-        if lid_forway:
-            return lid_forway
-
-    from app.models.models import EmpresaAtendimentoConfig
-
-    config = (
-        db.query(EmpresaAtendimentoConfig)
-        .filter(
-            EmpresaAtendimentoConfig.empresa_id == empresa_id
-        )
-        .one_or_none()
-    )
-
-    if config is None or not config.whatsapp_notificacao:
-        return None
-
-    return obter_chat_id_whatsapp(
-        config.whatsapp_notificacao
     )
 
 
@@ -825,12 +799,11 @@ def receber_mensagem(dados: MensagemRequest):
         )
         
 
-        db.commit()
-
         resumo = None
         lead_id = None
         nova_lead = False
         notificacao_luciano = None
+        lead_alerta = None
 
         if pedido_humano_explicito:
             notificacao_luciano = montar_alerta_atendimento_humano(
@@ -948,9 +921,7 @@ def receber_mensagem(dados: MensagemRequest):
             )
 
             db.add(lead_provisoria)
-            db.commit()
-            db.refresh(lead_provisoria)
-
+            db.flush()
             lead_id = lead_provisoria.id
 
         if conversa.etapa in [
@@ -1003,8 +974,7 @@ def receber_mensagem(dados: MensagemRequest):
                 )
 
                 db.add(cliente)
-                db.commit()
-                db.refresh(cliente)
+                db.flush()
 
                 conversa.cliente_id = cliente.id
 
@@ -1044,9 +1014,8 @@ def receber_mensagem(dados: MensagemRequest):
                 )
 
                 db.add(lead)
-                db.commit()
-                db.refresh(lead)
-
+                db.flush()
+                lead_alerta = lead
                 lead_id = lead.id
                 nova_lead = True
 
@@ -1058,6 +1027,7 @@ def receber_mensagem(dados: MensagemRequest):
                     )
 
             else:
+                lead_alerta = lead_existente
                 era_lead_provisoria = (
                     not lead_existente.resumo_vendedor
                     and lead_existente.status in (
@@ -1077,7 +1047,6 @@ def receber_mensagem(dados: MensagemRequest):
                         and lead_existente.cliente_id
                     ):
                         conversa.cliente_id = lead_existente.cliente_id
-                        db.commit()
 
                 else:
                     cliente_existente = None
@@ -1140,9 +1109,6 @@ def receber_mensagem(dados: MensagemRequest):
                     lead_existente.resumo_vendedor = resumo
                     lead_existente.status = "Aguardando atendimento"
 
-                    db.commit()
-                    db.refresh(lead_existente)
-
                     lead_id = lead_existente.id
                     nova_lead = True
 
@@ -1152,6 +1118,21 @@ def receber_mensagem(dados: MensagemRequest):
                             analise,
                             contexto_empresa.nome_empresa,
                         )
+
+        if dados._sessao_notificacao:
+            obrigatoria = None
+            if notificacao_luciano:
+                tipo = "pedido_humano" if pedido_humano_explicito else "encaminhamento"
+                obrigatoria = (tipo, notificacao_luciano)
+            # A an?lise da Sofia j? existe. Uma sauda??o pode retornar o r?tulo
+            # padr?o "fria" com score zero, sem evid?ncia de classifica??o.
+            classificacao = analise if nova_lead or (analise.get("score") or 0) > 0 else None
+            enfileirar_notificacoes(
+                db, lead=lead_alerta or lead_provisoria, conversa=conversa,
+                conexao_id=dados._conexao_waha_id, sessao=dados._sessao_notificacao,
+                mensagem_id=mensagem_interna_id, nome_empresa=contexto_empresa.nome_empresa,
+                classificacao=classificacao, obrigatoria=obrigatoria,
+            )
 
         from app.services.mensagem_service import (
             concluir_processamento_mensagem,
@@ -1402,6 +1383,14 @@ def processar_webhook_waha(payload: dict, autenticado: bool, *, motor=None):
 
         with SessionLocal() as db_ack, db_ack.begin():
             motivo = registrar_ack_waha(db_ack, payload)
+            if motivo in ("ack_registrado", "ack_pendente"):
+                from app.services.notificacoes_comerciais_worker import aplicar_ack_notificacao
+
+                try:
+                    with db_ack.begin_nested():
+                        aplicar_ack_notificacao(db_ack, payload)
+                except SQLAlchemyError:
+                    logging.getLogger(__name__).warning("Falha ao correlacionar ACK da notificação comercial")
         return {"status": "processado" if motivo in ("ack_registrado", "ack_pendente") else "ignorado",
                 "motivo": motivo}
     if evento == "presence.update" and autenticado is True and os.getenv("ORION_WAHA_PRESENCA_ATIVA") == "1":
@@ -1844,6 +1833,7 @@ def processar_webhook_waha(payload: dict, autenticado: bool, *, motor=None):
         with SessionLocal() as db_entrada:
             dados._conexao_waha_id, _ = validar_conexao_entrada_waha(db_entrada, sessao, empresa_id)
 
+    dados._sessao_notificacao = sessao
     resultado = receber_mensagem(dados)
 
     if resultado.get("erro"):
@@ -1922,35 +1912,6 @@ def processar_webhook_waha(payload: dict, autenticado: bool, *, motor=None):
             db_vinculo.close()
 
     resposta = resultado.get("resposta_agente")
-
-    if (
-        (
-            resultado.get("nova_lead") is True
-            or resultado.get("alerta_atendimento_humano") is True
-        )
-        and resultado.get("notificacao_luciano")
-    ):
-        chat_id_destinatario = None
-        db_notificacao = None
-        try:
-            db_notificacao = SessionLocal()
-            chat_id_destinatario = obter_destinatario_notificacao(
-                db_notificacao,
-                empresa_id,
-            )
-        except Exception as erro_notificacao:
-            print(
-                f"Falha ao consultar destinatario de notificacao "
-                f"da empresa {empresa_id}: {erro_notificacao}"
-            )
-        finally:
-            if db_notificacao is not None:
-                db_notificacao.close()
-
-        if chat_id_destinatario:
-            enviar_texto_waha(sessao, chat_id_destinatario, resultado["notificacao_luciano"], {})
-        else:
-            print(f"ALERTA: destinatario de notificacao nao configurado para empresa {empresa_id}.")
 
     status_envio = None
     resposta_mensagem_id = None

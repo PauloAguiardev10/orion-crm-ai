@@ -12,6 +12,7 @@ from utils.tempo import agora_empresa
 from database.db import conectar
 from services.usuarios_service import criar_admin_empresa, hash_senha
 
+from components.notificacoes_comerciais import render_campos_notificacoes
 from services.empresa_atendimento_service import (
     carregar_empresa_atendimento_config,
     salvar_empresa_atendimento_config,
@@ -1543,13 +1544,7 @@ def render_empresas():
         key=f"ficha_observacoes_{empresa_id}",
     )
 
-    st.markdown("### 🔔 Notificações de novas leads")
-
-    st.caption(
-        "Informe quem deve receber as novas oportunidades "
-        "qualificadas. Estes dados são utilizados internamente "
-        "e não são apresentados ao cliente durante a conversa."
-    )
+    st.markdown("### Notificações comerciais por WhatsApp")
 
     notificacao_1, notificacao_2 = st.columns(2)
 
@@ -1563,15 +1558,6 @@ def render_empresas():
             key=f"ficha_responsavel_{empresa_id}",
         )
 
-        whatsapp_notificacao = st.text_input(
-            "WhatsApp para receber novas leads",
-            value=ficha_atendimento.get(
-                "whatsapp_notificacao"
-            ) or "",
-            placeholder="Ex.: 5585999999999",
-            key=f"ficha_whatsapp_notificacao_{empresa_id}",
-        )
-
     with notificacao_2:
         email_notificacao = st.text_input(
             "E-mail para notificações",
@@ -1581,6 +1567,8 @@ def render_empresas():
             placeholder="Opcional",
             key=f"ficha_email_notificacao_{empresa_id}",
         )
+
+    notificacao = render_campos_notificacoes(ficha_atendimento, empresa_id, "ficha")
 
     st.info(
         "A configuração estratégica da Sofia — incluindo "
@@ -1608,8 +1596,10 @@ def render_empresas():
                 informacoes_comerciais=informacoes_comerciais.strip(),
                 observacoes_atendimento=observacoes_atendimento.strip(),
                 responsavel_leads=responsavel_leads.strip(),
-                whatsapp_notificacao=whatsapp_notificacao.strip(),
                 email_notificacao=email_notificacao.strip(),
+                nivel=nivel,
+                empresa_login_id=empresa_id_logada,
+                **notificacao,
             )
 
             st.success(

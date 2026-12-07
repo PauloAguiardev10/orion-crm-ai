@@ -198,6 +198,10 @@ class EmpresaAtendimentoConfig(Base):
     responsavel_leads = Column(String(150), nullable=True)
     whatsapp_notificacao = Column(String(80), nullable=True)
     email_notificacao = Column(String(150), nullable=True)
+    notificacao_leads_modo = Column(String(16), nullable=False, server_default="desativado")
+    notificacao_leads_temperaturas = Column(JSON, nullable=False, server_default=text("'[]'"))
+    notificacao_leads_ativada_em = Column(DateTime(timezone=True))
+    notificacao_destino_personalizado = Column(Boolean, nullable=False, server_default=text("false"))
 
     criado_em = Column(
         DateTime,
@@ -811,6 +815,9 @@ class ConexaoCanal(Base):
     """
 
     __tablename__ = "conexoes_canais"
+    __table_args__ = (
+        UniqueConstraint("empresa_id", "id", name="uq_conexoes_canais_empresa_id_id"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
 

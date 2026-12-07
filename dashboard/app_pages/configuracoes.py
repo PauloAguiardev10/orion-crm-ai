@@ -1,4 +1,5 @@
 import streamlit as st
+from components.notificacoes_comerciais import render_notificacoes_empresa
 from components.dados_comerciais import PERFIS, rotulos_cadastro, tabela_comercial
 
 from database.db import conectar
@@ -66,6 +67,9 @@ def render_configuracoes():
     reset_key = st.session_state.get("reset_config", 0)
 
     st.title("⚙️ Configurações Operacionais")
+    empresa_login_id = st.session_state.get("empresa_login_id")
+    if st.session_state.get("nivel") == "admin_empresa" and empresa_id == empresa_login_id:
+        render_notificacoes_empresa(empresa_id, empresa_login_id)
 
     st.markdown(
         """
