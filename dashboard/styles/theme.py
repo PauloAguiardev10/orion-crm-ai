@@ -9,20 +9,23 @@ def estilizar_icones_menu(menu):
     """Aplica os ícones originais aos valores reais do rádio, sem trocar rótulos."""
     icones = json.loads(Path(__file__).with_name("menu_orion_icones.json").read_text(encoding="utf-8"))
     seletor = '[data-testid="stSidebar"] .st-key-menu_principal_followup_v2'
+    opcao_menu = f'{seletor} [role="radiogroup"] label'
     regras = [f"""
-        {seletor} label p {{display:flex; align-items:center; gap:.6rem}}
-        {seletor} label p::before {{
+        {opcao_menu} div:has(+ [data-testid="stMarkdownContainer"]) {{display:none}}
+        {opcao_menu}:has(input:focus-visible) {{outline:2px solid #67e8f9; outline-offset:2px}}
+        {opcao_menu} p {{display:flex; align-items:center; gap:.6rem}}
+        {opcao_menu} p::before {{
             content:""; display:inline-block; flex:0 0 20px; height:20px;
             background-color:#22d3ee; mask-size:contain; mask-repeat:no-repeat;
             filter:drop-shadow(0 0 4px #38bdf85c);
         }}
-        {seletor} label:has(input:checked) p::before {{background-color:#7dd3fc}}
+        {opcao_menu}:has(input:checked) p::before {{background-color:#7dd3fc}}
     """]
     for indice, opcao in enumerate(menu):
         nome = opcao.split(" ", 1)[-1]
         if nome in icones:
             regras.append(
-                f'{seletor} label:has(input[value="{indice}"]) p::before '
+                f'{opcao_menu}:has(input[value="{indice}"]) p::before '
                 f'{{mask-image:url("{icones[nome]}")}}'
             )
     st.html("<style>" + "\n".join(regras) + "</style>")

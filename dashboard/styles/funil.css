@@ -1,0 +1,201 @@
+/* As vari?veis e os seletores pertencem exclusivamente ? ferramenta. */
+.st-key-orion_funil {
+    --funil-altura-disponivel: calc(100dvh - 230px);
+}
+.st-key-orion_funil:has(.st-key-orion_funil_filtros details[open]) {
+    --funil-altura-disponivel: calc(100dvh - 445px);
+}
+.st-key-orion_funil .st-key-orion_funil_filtros details {
+    background: #0a1729;
+    border: 1px solid #20344c;
+    border-radius: 12px;
+}
+.st-key-orion_funil .st-key-orion_funil_quadro {
+    container-type: inline-size;
+    min-width: 0;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+}
+.st-key-orion_funil .orion-funil-navegacao {
+    display: flex;
+    justify-content: flex-end;
+    gap: .45rem;
+}
+.st-key-orion_funil .orion-funil-navegacao button {
+    display: grid;
+    width: 34px;
+    height: 30px;
+    place-items: center;
+    border: 1px solid #28445e;
+    border-radius: 8px;
+    background: #101e31;
+    color: #aeeeff;
+    cursor: pointer;
+}
+.st-key-orion_funil .orion-funil-navegacao button:hover:not(:disabled) { background: #19344b; }
+.st-key-orion_funil .orion-funil-navegacao button:disabled { opacity: .38; cursor: default; }
+.st-key-orion_funil .orion-funil-navegacao button:focus-visible,
+.st-key-orion_funil .st-key-orion_funil_quadro:focus-visible { outline: 2px solid #67e8f9; }
+.st-key-orion_funil .orion-funil-navegacao span { font-size: 1.4rem; line-height: 1; }
+.st-key-orion_funil .st-key-orion_funil_quadro > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    --funil-colunas: 3;
+    --funil-espaco: .7rem;
+    flex-wrap: nowrap;
+    gap: var(--funil-espaco);
+    width: 100%;
+    min-width: 0;
+    align-items: stretch;
+}
+.st-key-orion_funil .st-key-orion_funil_quadro > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    flex: 0 0 calc((100% - (var(--funil-colunas) - 1) * var(--funil-espaco)) / var(--funil-colunas)) !important;
+    min-width: 0 !important;
+    scroll-snap-align: start;
+}
+@container (max-width: 780px) {
+    .st-key-orion_funil .st-key-orion_funil_quadro > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+        --funil-colunas: 2;
+    }
+}
+@container (max-width: 530px) {
+    .st-key-orion_funil .st-key-orion_funil_quadro > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+        --funil-colunas: 1;
+    }
+}
+.st-key-orion_funil [class*="st-key-orion_funil_etapa_"] {
+    height: max(355px, var(--funil-altura-disponivel)) !important;
+    flex: none !important;
+    background: #091523;
+    border: 1px solid #20344c;
+    border-radius: 12px;
+    overflow: hidden;
+}
+.st-key-orion_funil [class*="st-key-orion_funil_etapa_"] { min-height: 0; gap: 0; }
+.st-key-orion_funil [class*="st-key-orion_funil_etapa_"] > [data-testid="stLayoutWrapper"]:has(> [class*="st-key-orion_funil_lista_"]) {
+    flex: 1 1 0;
+    min-height: 0;
+}
+.st-key-orion_funil .orion-funil-cabecalho {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .55rem;
+    min-height: 54px;
+    padding: .55rem .7rem;
+    border-top: 2px solid var(--etapa);
+    border-bottom: 1px solid #20344c;
+    background: #101e31;
+}
+.st-key-orion_funil .orion-funil-cabecalho h2 {
+    margin: 0;
+    padding: 0;
+    font-size: .89rem;
+    line-height: 1.2;
+    font-weight: 680;
+    color: #eff7ff;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+}
+.st-key-orion_funil .orion-funil-total {
+    min-width: 2.2rem;
+    text-align: center;
+    white-space: nowrap;
+    padding: .13rem .44rem;
+    border: 1px solid #334962;
+    border-radius: 16px;
+    background: #162840;
+    color: #d4e9f8;
+    font-size: .75rem;
+    font-variant-numeric: tabular-nums;
+}
+.st-key-orion_funil [class*="st-key-orion_funil_lista_"] {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-color: #46647b #091523;
+    scrollbar-width: thin;
+    padding: .55rem;
+}
+.st-key-orion_funil [class*="st-key-orion_funil_lista_"] { gap: .48rem; }
+.st-key-orion_funil [class*="st-key-orion_funil_card_"] {
+    background: #102036;
+    border: 1px solid #233b55;
+    border-radius: 9px;
+    padding: .55rem .62rem .28rem;
+}
+.st-key-orion_funil [class*="st-key-orion_funil_card_"]:focus-within,
+.st-key-orion_funil [class*="st-key-orion_funil_card_"]:hover { border-color: #376685; }
+.st-key-orion_funil [class*="st-key-orion_funil_card_"] { gap: .08rem; }
+.st-key-orion_funil [class*="st-key-orion_funil_card_"] button { min-height: 26px; padding: .1rem .36rem; color: #aeeeff; }
+.st-key-orion_funil [class*="st-key-orion_funil_card_"] button p { font-size: .72rem; }
+.st-key-orion_funil .orion-funil-card-conteudo h3,
+.st-key-orion_funil .orion-funil-card-conteudo .orion-funil-servico,
+.st-key-orion_funil .orion-funil-card-conteudo dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-key-orion_funil .orion-funil-card-conteudo h3 { color: #f2f7ff; font-size: .92rem; font-weight: 670; margin: 0; padding: 0; }
+.st-key-orion_funil .orion-funil-card-conteudo .orion-funil-servico { color: #a9c0d7; font-size: .77rem; margin: .17rem 0 .42rem; }
+.st-key-orion_funil .orion-funil-indicadores {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: .65rem;
+    row-gap: .24rem;
+    min-height: 1.35rem;
+    font-size: .72rem;
+    color: #b4c7d9;
+}
+.st-key-orion_funil .orion-funil-pontuacao { white-space: nowrap; }
+.st-key-orion_funil .orion-funil-temperatura { max-width: 100%; overflow-wrap: anywhere; }
+.st-key-orion_funil .orion-funil-temperatura { padding: .1rem .4rem; border-radius: 10px; background: #1e354a; color: #c7dfef; }
+.st-key-orion_funil .orion-funil-temperatura.quente { background: #402b28; color: #fdc1aa; }
+.st-key-orion_funil .orion-funil-temperatura.morna { background: #39331f; color: #f0d08a; }
+.st-key-orion_funil .orion-funil-temperatura.fria { background: #19364a; color: #9ed9f1; }
+.st-key-orion_funil .orion-funil-card-conteudo dl { margin: .42rem 0 0; padding: 0; font-size: .71rem; }
+.st-key-orion_funil .orion-funil-card-conteudo dl div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: .38rem; }
+.st-key-orion_funil .orion-funil-card-conteudo dt { color: #9bb0c4; }
+.st-key-orion_funil .orion-funil-card-conteudo dd { margin: 0; color: #dbe8f4; }
+.st-key-orion_funil .orion-funil-vazio { margin: 1rem .3rem; text-align: center; color: #9bb0c4; font-size: .78rem; }
+.st-key-orion_funil .orion-funil-faixa { margin: 0; text-align: center; color: #aec0d3; font-size: .69rem; font-variant-numeric: tabular-nums; }
+.st-key-orion_funil [class*="st-key-orion_funil_rodape_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap;
+    gap: .2rem;
+    min-height: 36px;
+    border-top: 1px solid #20344c;
+    padding: .12rem .42rem;
+    background: #101e31;
+}
+.st-key-orion_funil [class*="st-key-orion_funil_rodape_"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] button {
+    min-height: 28px;
+    padding: .1rem;
+    gap: .08rem;
+    white-space: nowrap;
+}
+.st-key-orion_funil [class*="st-key-orion_funil_rodape_"] button[data-testid="stBaseButton-tertiary"] p { font-size: .68rem; }
+.st-key-orion_funil [class*="st-key-orion_funil_rodape_"] [data-testid="stColumn"]:last-child [data-testid="stButton"] {
+    display: flex;
+    justify-content: flex-end;
+}
+@media (max-width: 640px) {
+    .st-key-orion_funil {
+        --funil-altura-disponivel: calc(100dvh - 220px);
+    }
+    .st-key-orion_funil:has(.st-key-orion_funil_filtros details[open]) {
+        --funil-altura-disponivel: 61dvh;
+    }
+    .st-key-orion_funil_filtros [data-testid="stHorizontalBlock"] {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: .5rem;
+    }
+    .st-key-orion_funil_filtros [data-testid="stColumn"] {
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+    .st-key-orion_funil_filtros [data-testid="stHorizontalBlock"]:not(:has([data-testid="stFormSubmitButton"])) > [data-testid="stColumn"]:first-child {
+        grid-column: span 2;
+    }
+    .st-key-orion_funil_filtros [data-testid="stHorizontalBlock"]:has([data-testid="stFormSubmitButton"]) > [data-testid="stColumn"]:last-child {
+        display: none;
+    }
+}

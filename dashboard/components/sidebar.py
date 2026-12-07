@@ -260,6 +260,29 @@ def render_seletor_empresa():
     )
 
 
+CHAVE_MENU = "menu_principal_followup_v2"
+
+
+def abrir_lead_no_menu(empresa_id, lead_id):
+    st.session_state["lead_foco_funil"] = (empresa_id, lead_id)
+    st.session_state[CHAVE_MENU] = "📈 Leads"
+
+
+def voltar_ao_topo_ao_navegar(pagina):
+    anterior = st.session_state.get("pagina_anterior")
+    st.session_state["pagina_anterior"] = pagina
+    if anterior == pagina:
+        return
+    st.html("""
+        <script>
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.querySelector('[data-testid="stMain"]')?.scrollTo(0, 0);
+            window.scrollTo(0, 0);
+        }));
+        </script>
+    """, unsafe_allow_javascript=True)
+
+
 def render_sidebar():
     inicializar_contexto_empresa()
 
@@ -368,8 +391,6 @@ def render_sidebar():
         ]:
             menu.append("🏢 Empresas")
 
-        CHAVE_MENU = "menu_principal_followup_v2"
-
         if st.session_state.get(CHAVE_MENU) not in menu:
             st.session_state[CHAVE_MENU] = menu[0]
 
@@ -378,6 +399,8 @@ def render_sidebar():
             menu,
             key=CHAVE_MENU,
             format_func=lambda opcao: opcao.split(" ", 1)[-1],
+            on_change=st.session_state.pop,
+            args=("lead_foco_funil", None),
         )
         estilizar_icones_menu(menu)
 

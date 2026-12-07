@@ -320,6 +320,11 @@ def aplicar_css():
                     inset 0 1px 0 rgba(255,255,255,.018) !important;
             }
 
+            .st-key-orion_visao_graficos [data-testid="stPlotlyChart"] {
+                min-width: 0;
+                overflow: clip;
+            }
+
             [data-testid="stDataFrame"] {
                 border-color: rgba(34,211,238,.24) !important;
                 box-shadow:
@@ -514,7 +519,8 @@ def render_graficos_leads(
         st.info("Nenhuma lead registrada ainda.")
         return
 
-    g1, g2 = st.columns(2)
+    with st.container(key="orion_visao_graficos"):
+        g1, g2 = st.columns(2)
 
     with g1:
         if "status" in leads.columns:

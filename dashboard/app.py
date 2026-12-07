@@ -12,9 +12,10 @@ from services.sessao_persistente_service import (
 import streamlit.components.v1 as components
 
 from pathlib import Path
+from functools import partial
 
 from styles.theme import carregar_tema
-from components.sidebar import render_sidebar
+from components.sidebar import abrir_lead_no_menu, render_sidebar, voltar_ao_topo_ao_navegar
 
 from services.leads_service import carregar_leads
 from services.central_whatsapp_auth import gerar_token_central
@@ -262,7 +263,7 @@ TITULOS_PAGINAS = {
     "🧾 Pedidos": "🧾 Pedidos / Vendas",
     "💬 Conversas": "💬 Conversas",
     "👨‍💼 Especialistas": "👨‍💼 Painel Especialistas",
-    "🔥 Funil Comercial": "🔥 Funil Comercial",
+    "🔥 Funil Comercial": "Funil Comercial",
     "📊 Serviços e Canais": "📊 Serviços e Canais",
     "📌 Resultados": "📌 Resultados Comerciais",
     "📑 Relatórios": "📑 Relatórios",
@@ -472,6 +473,7 @@ if not st.session_state.logado:
 # ============================================================
 
 pagina = render_sidebar()
+voltar_ao_topo_ao_navegar(pagina)
 
 
 # ============================================================
@@ -488,7 +490,7 @@ if empresa_bloqueada():
 # ============================================================
 
 if pagina != "📑 Relatórios":
-    leads = carregar_leads(st.session_state.empresa_id)
+    leads = carregar_leads(st.session_state.empresa_id, analitico=pagina == "🔥 Funil Comercial")
 
 
 # ============================================================
@@ -561,7 +563,13 @@ if pagina == "🏠 Visão Geral":
 
 elif pagina == "📈 Leads":
 
-    render_leads(leads)
+    foco = st.session_state.get("lead_foco_funil")
+    if foco and foco[0] == st.session_state.empresa_id:
+        st.button("Mostrar todas as leads", icon=":material/list:",
+                  on_click=st.session_state.pop, args=("lead_foco_funil", None))
+        render_leads(leads.loc[leads["id"].eq(foco[1])])
+    else:
+        render_leads(leads)
 
 
 elif pagina == "🎯 Follow-up":
@@ -600,7 +608,8 @@ elif pagina == "👨‍💼 Especialistas":
 
 elif pagina == "🔥 Funil Comercial":
 
-    render_funil(leads)
+    empresa_id = st.session_state.empresa_id
+    render_funil(leads, empresa_id, partial(abrir_lead_no_menu, empresa_id))
 
 
 elif pagina == "📊 Serviços e Canais":
