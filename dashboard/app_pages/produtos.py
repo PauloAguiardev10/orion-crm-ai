@@ -1,4 +1,5 @@
 import streamlit as st
+from components.dados_comerciais import rotulos_cadastro, tabela_comercial, texto_comercial
 
 from services.produtos_service import (
     listar_produtos,
@@ -234,11 +235,10 @@ def render_produtos():
 
     else:
 
-        st.dataframe(
-            produtos,
-            use_container_width=True,
-            hide_index=True,
-        )
+        tabela_comercial(produtos, {
+            "nome": "Produto", "categoria": "Categoria", "descricao": "Descrição", "preco": "Preço (R$)",
+            "estoque": "Estoque", "status": "Situação", "ativo": "Ativo", "criado_em": "Cadastro",
+        }, horarios=("criado_em",))
 
     st.markdown("---")
 
@@ -270,22 +270,15 @@ def render_produtos():
 
         return
 
-    produto_opcoes = {
-
-        f"{row['id']} - {row['nome']}":
-        row["id"]
-
+    produto_opcoes = rotulos_cadastro({
+        row["id"]: str(texto_comercial(row["nome"], "Produto sem nome"))
         for _, row in produtos.iterrows()
-    }
-
-    produto_escolhido = st.selectbox(
+    })
+    produto_id = st.selectbox(
         "Selecionar produto",
-        list(produto_opcoes.keys()),
+        list(produto_opcoes),
+        format_func=produto_opcoes.get,
     )
-
-    produto_id = produto_opcoes[
-        produto_escolhido
-    ]
 
     produto = produtos[
         produtos["id"] == produto_id

@@ -68,20 +68,42 @@ def criar_tabela_pedidos():
         conn.close()
 
 
-def listar_pedidos(empresa_id=1):
+def listar_pedidos(empresa_id=1, *, faixa=None, somente_leitura=False):
 
-    criar_tabela_pedidos()
+    if not somente_leitura:
+        criar_tabela_pedidos()
 
     conn = conectar()
 
     try:
 
-        pedidos = pd.read_sql_query("""
+        tem_data = True
+        if somente_leitura:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    SELECT to_regclass('pedidos'),
+                           EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('pedidos')
+                                   AND attname = 'criado_em' AND NOT attisdropped)
+                """)
+                tabela, tem_data = cursor.fetchone()
+                if tabela is None:
+                    return pd.DataFrame(columns=["criado_em"])
+        consulta = """
             SELECT *
             FROM pedidos
-            WHERE empresa_id = %s
-            ORDER BY id DESC
-        """, conn, params=(empresa_id,))
+            WHERE empresa_id = %(empresa)s
+        """
+        params = {"empresa": empresa_id}
+        if faixa and tem_data:
+            consulta += """
+              AND (%(inicio)s::timestamp IS NULL OR criado_em >= %(inicio)s)
+              AND (%(fim)s::timestamp IS NULL OR criado_em < %(fim)s)
+            """
+            params.update(inicio=faixa[0], fim=faixa[1])
+        pedidos = pd.read_sql_query(consulta + " ORDER BY id DESC", conn, params=params)
+        if somente_leitura and not tem_data:
+            pedidos["criado_em"] = pd.NaT
+            pedidos.attrs["sem_coluna_data"] = True
 
         return pedidos
 

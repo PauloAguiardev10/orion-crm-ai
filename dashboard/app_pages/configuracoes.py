@@ -1,4 +1,5 @@
 import streamlit as st
+from components.dados_comerciais import PERFIS, rotulos_cadastro, tabela_comercial
 
 from database.db import conectar
 
@@ -204,11 +205,11 @@ def render_configuracoes():
             usuarios["empresa"] == st.session_state.empresa
         ]
 
-        st.dataframe(
-            usuarios_empresa,
-            use_container_width=True,
-            hide_index=True,
-        )
+        if usuarios_empresa.empty:
+            st.info("Nenhum usuário cadastrado para esta empresa.")
+        else:
+            tabela_comercial(usuarios_empresa.assign(nivel=usuarios_empresa["nivel"].map(PERFIS)),
+                             {"usuario": "Usuário", "empresa": "Empresa", "nivel": "Perfil"})
     else:
         st.markdown(
             """
@@ -252,6 +253,7 @@ def render_configuracoes():
         nivel = st.selectbox(
             "Nível de acesso",
             ["admin_empresa", "usuario"],
+            format_func=PERFIS.get,
             index=None,
             placeholder="Selecione o nível de acesso",
             key=f"nivel_{reset_key}"
@@ -288,16 +290,14 @@ def render_configuracoes():
     usuarios_lista_excluir = []
 
     if not usuarios_empresa.empty:
-        usuarios_lista_excluir = [
-            f"{row['id']} - {row['usuario']}"
-            for _, row in usuarios_empresa.iterrows()
-        ]
+        usuarios_lista_excluir = usuarios_empresa.set_index("id")["usuario"].to_dict()
 
     if usuarios_lista_excluir:
 
         usuario_excluir = st.selectbox(
             "Selecionar funcionário para excluir",
-            usuarios_lista_excluir,
+            list(usuarios_lista_excluir),
+            format_func=rotulos_cadastro(usuarios_lista_excluir).get,
             index=None,
             placeholder="Selecione um funcionário",
             key=f"usuario_excluir_{reset_key}"
@@ -309,8 +309,8 @@ def render_configuracoes():
                 st.warning("Selecione um funcionário para excluir.")
 
             else:
-                usuario_id = usuario_excluir.split(" - ")[0]
-                usuario_nome = usuario_excluir.split(" - ", 1)[1]
+                usuario_id = usuario_excluir
+                usuario_nome = usuarios_lista_excluir[usuario_id]
 
                 excluir_usuario(
                     usuario_id,
@@ -424,20 +424,15 @@ def render_configuracoes():
 
     if not servicos.empty:
 
-        st.dataframe(
-            servicos,
-            use_container_width=True,
-            hide_index=True,
-        )
+        tabela_comercial(servicos, {"nome": "Especialidade"})
 
         st.markdown("### 🗑️ Excluir especialidade")
 
+        nomes_servicos = servicos.set_index("id")["nome"].to_dict()
         servico_excluir = st.selectbox(
             "Selecionar especialidade",
-            [
-                f"{row['id']} - {row['nome']}"
-                for _, row in servicos.iterrows()
-            ],
+            list(nomes_servicos),
+            format_func=rotulos_cadastro(nomes_servicos).get,
             index=None,
             placeholder="Selecione uma especialidade",
             key=f"servico_excluir_{reset_key}"
@@ -449,10 +444,8 @@ def render_configuracoes():
                 st.warning("Selecione uma especialidade para excluir.")
 
             else:
-                servico_id = servico_excluir.split(" - ")[0]
-
                 excluir_servico(
-                    servico_id,
+                    servico_excluir,
                     empresa_id,
                 )
 
@@ -588,11 +581,7 @@ def render_configuracoes():
 
     if not especialistas.empty:
 
-        st.dataframe(
-            especialistas,
-            use_container_width=True,
-            hide_index=True,
-        )
+        tabela_comercial(especialistas, {"nome": "Especialista", "especialidades": "Especialidades"})
     else:
         st.markdown(
             """

@@ -89,7 +89,7 @@ class FollowupAutomaticoTest(unittest.TestCase):
         db.flush()
         return empresa.id
 
-    def nova_lead(self, db, *, empresa=None, anuncio=False, **estado_conversa):
+    def nova_lead(self, db, *, empresa=None, anuncio=True, **estado_conversa):
         empresa = empresa or self.empresa
         conversa = Conversa(
             empresa_id=empresa, canal="whatsapp", identificador=f"{uuid4().int}@c.us",
@@ -134,26 +134,37 @@ class FollowupAutomaticoTest(unittest.TestCase):
     def agendamentos(self, db, lead_id):
         return db.query(FollowupAgendamento).filter_by(lead_id=lead_id).all()
 
-    def test_cinco_minutos_origem_vendedor_duplicidade_e_isolamento(self):
+    def test_cinco_minutos_ctwa_sofia_duplicidade_e_isolamento(self):
         with self.sessoes() as db:
             ids = {}
             for nome, empresa, minutos, anuncio, remetente in (
-                ("recente", self.empresa, 4, False, "agente"),
+                ("recente", self.empresa, 4, True, "agente"),
                 ("organica", self.empresa, 6, False, "agente"),
-                ("anuncio", self.empresa, 6, True, "humano"),
-                ("outra", self.outra_empresa, 6, False, "agente"),
+                ("preliminar", self.empresa, 6, False, "agente"),
+                ("humano", self.empresa, 6, True, "humano"),
+                ("anuncio", self.empresa, 6, True, "agente"),
+                ("outra", self.outra_empresa, 6, True, "agente"),
             ):
                 lead = self.nova_lead(db, empresa=empresa, anuncio=anuncio)
                 self.confirmar(db, lead, remetente)
-                self.marcar_idade(lead, minutos)
+                if nome == "preliminar":
+                    db.get(Conversa, lead.conversa_id).anuncio_referral_id = "anuncio-preliminar"
+                if nome in ("organica", "preliminar", "humano"):
+                    if nome == "humano":
+                        self.confirmar(db, lead)
+                    self.assertIsNone(lead.entrada_followup_em)
+                    # Um marco antigo também não pode burlar a nova elegibilidade.
+                    lead.entrada_followup_em = datetime.now(timezone.utc) - timedelta(minutes=minutos)
+                else:
+                    self.marcar_idade(lead, minutos)
                 ids[nome] = lead.id
             db.commit()
 
-        self.assertEqual(self.agendar(), 2)
+        self.assertEqual(self.agendar(), 1)
         self.assertEqual(self.agendar(), 0)
         with self.sessoes() as db:
             for nome, lead_id in ids.items():
-                agendado = nome in ("organica", "anuncio")
+                agendado = nome == "anuncio"
                 self.assertEqual(len(self.agendamentos(db, lead_id)), int(agendado))
                 self.assertEqual(
                     db.get(Lead, lead_id).status,
@@ -497,6 +508,86 @@ class FollowupAutomaticoTest(unittest.TestCase):
                             )
         self.assertEqual(self.agendar(), 0)
 
+    def test_ctwa_so_confirma_primeira_entrada_assinada_com_atribuicao_completa(self):
+        from fastapi.testclient import TestClient
+        from app.database import database
+        from app.models.models import Base
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "chave-ficticia"}):
+            with patch.object(Base.metadata, "create_all"):
+                import main
+
+        anuncio = {"sourceType": "ad", "sourceId": "1234567890", "ctwaClid": "clique-simulado_123"}
+        casos = (
+            ("confirmada", {"_data": {"message": {"extendedTextMessage": {
+                "contextInfo": {"externalAdReply": anuncio},
+            }}}}, True),
+            ("gows", {"_data": {"Message": {"extendedTextMessage": {
+                "contextInfo": {"externalAdReply": anuncio},
+            }}}}, True),
+            ("incompleta", {"_data": {"referral": {"sourceType": "ad", "sourceId": "1234567890"}}}, False),
+            ("post", {"referral": {**anuncio, "sourceType": "post"}}, False),
+            ("tardia", {"referral": anuncio}, False),
+            ("sem_assinatura", {"referral": anuncio}, False),
+        )
+        senha = "hmac-ctwa-simulado"
+        sessao = f"teste-{uuid4()}"
+        with self.sessoes() as db:
+            conexao = ConexaoCanal(empresa_id=self.empresa, provedor="waha", canal="whatsapp", sessao_waha=sessao)
+            db.add(conexao)
+            db.flush()
+            conversas = {}
+            for caso, _, _ in casos:
+                conversa = Conversa(
+                    empresa_id=self.empresa, canal="whatsapp", identificador=f"{uuid4().int % 10**13}@c.us",
+                    conexao_canal_id=conexao.id, humano_assumiu=True,
+                )
+                db.add(conversa)
+                db.flush()
+                conversas[caso] = conversa.id, conversa.identificador
+                if caso == "tardia":
+                    registrar_mensagem(
+                        db, empresa_id=self.empresa, conversa_id=conversa.id, remetente="cliente",
+                        texto="Mensagem orgânica anterior", from_me=False,
+                    )
+            db.commit()
+
+        with (
+            patch.object(main, "SessionLocal", self.sessoes),
+            patch.object(database, "SessionLocal", self.sessoes),
+            patch.dict(main.SESSAO_EMPRESA, {sessao: self.empresa}),
+            patch.object(main, "obter_lid_luciano", return_value=None),
+            patch.object(main, "obter_telefone_real_waha", return_value=None),
+            patch("requests.sessions.Session.request", side_effect=AssertionError("Rede proibida")),
+            TestClient(main.app) as client,
+        ):
+            for caso, campos, confirmada in casos:
+                with self.subTest(caso=caso):
+                    conversa_id, chat_id = conversas[caso]
+                    mensagem_id = str(uuid4())
+                    corpo = json.dumps({
+                        "event": "message", "session": sessao,
+                        "payload": {"id": mensagem_id, "fromMe": False, "from": chat_id,
+                                    "body": "Cliquei no anúncio", **campos},
+                    }).encode()
+                    headers = {
+                        "Content-Type": "application/json",
+                        "X-Webhook-Hmac-Algorithm": "sha512",
+                        "X-Webhook-Hmac": hmac.new(senha.encode(), corpo, hashlib.sha512).hexdigest(),
+                    }
+                    chave = "" if caso == "sem_assinatura" else senha
+                    with patch.dict(os.environ, {"WAHA_WEBHOOK_HMAC_KEY": chave}):
+                        for _ in range(2):
+                            resposta = client.post("/webhook/waha", content=corpo, headers=headers)
+                            self.assertEqual(resposta.status_code, 200, resposta.text)
+                    with self.sessoes() as db:
+                        conversa = db.get(Conversa, conversa_id)
+                        self.assertIs(conversa.anuncio_referral_confirmado, confirmada)
+                        self.assertEqual(conversa.anuncio_referral_id, "1234567890" if confirmada else None)
+                        self.assertEqual(db.query(Mensagem).filter_by(
+                            conversa_id=conversa_id, mensagem_id_externo=mensagem_id,
+                        ).count(), 1)
+
     def test_sofia_descarta_resposta_preparada_apos_tomada_humana(self):
         from fastapi.testclient import TestClient
         from app.models.models import Base
@@ -548,6 +639,7 @@ class FollowupAutomaticoTest(unittest.TestCase):
             transporte.assert_not_called()
 
     def test_conexao_crm_assinada_sem_mapa_registra_texto_com_sofia_desativada(self):
+        from types import SimpleNamespace
         from fastapi.testclient import TestClient
         from app.database import database
         from app.models.models import Base
@@ -557,7 +649,8 @@ class FollowupAutomaticoTest(unittest.TestCase):
             with patch.object(Base.metadata, "create_all"):
                 import main
 
-        sessao = f"orion-{self.empresa}-{uuid4().hex}"
+        instancia = f"teste-{uuid4().hex}"
+        sessao = main.alias_waha(instancia, "default")
         lid = "900000000000001@lid"
         with self.sessoes() as db:
             institucional = ConexaoCanal(
@@ -585,7 +678,7 @@ class FollowupAutomaticoTest(unittest.TestCase):
         individual = uuid4().hex
         mensagem_id = f"false_{lid}_{individual}"
         evento = {
-            "event": "message", "session": sessao,
+            "event": "message", "session": "default",
             "payload": {
                 "id": mensagem_id, "from": lid, "fromMe": False, "body": "Mensagem simulada",
                 "_data": {"pushName": "Contato fictício", "key": {
@@ -595,7 +688,7 @@ class FollowupAutomaticoTest(unittest.TestCase):
             },
         }
         with (
-            patch.dict(os.environ, {"WAHA_WEBHOOK_HMAC_KEY": chave}),
+            patch.object(main, "resolver_waha", return_value=SimpleNamespace(chave_hmac=chave)),
             patch.object(main, "SessionLocal", self.sessoes),
             patch.object(database, "SessionLocal", self.sessoes),
             patch.object(main, "obter_lid_luciano", return_value=None),
@@ -606,7 +699,7 @@ class FollowupAutomaticoTest(unittest.TestCase):
         ):
             for tipo, esperado in (("message", "processado"), ("message.any", "ignorado")):
                 corpo = json.dumps({**evento, "event": tipo}).encode()
-                resposta = client.post("/webhook/waha", content=corpo, headers={
+                resposta = client.post(f"/webhook/waha/{instancia}", content=corpo, headers={
                     "Content-Type": "application/json", "X-Webhook-Hmac-Algorithm": "sha512",
                     "X-Webhook-Hmac": hmac.new(chave.encode(), corpo, hashlib.sha512).hexdigest(),
                 })
@@ -847,8 +940,7 @@ class FollowupAutomaticoTest(unittest.TestCase):
                     db.refresh(registro)
                     db.refresh(lead)
                     self.assertEqual(registro.status_envio, status)
-                    self.assertEqual(lead.entrada_followup_em is not None, status == STATUS_ENVIO_CONFIRMADO_HTTP)
-                self.marcar_idade(lead, 6)
+                    self.assertIsNone(lead.entrada_followup_em)
             db.commit()
         self.assertEqual(self.agendar(), 0)
 

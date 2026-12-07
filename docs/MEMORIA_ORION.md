@@ -65,6 +65,8 @@ O dashboard permite editar a configuração e os modelos e consultar agendamento
 
 **Decisão de negócio.** O Follow-up deve respeitar a empresa, a conexão WhatsApp e o responsável pela conversa. A configuração das tentativas e dos modelos pertence à empresa.
 
+**Padrão de usabilidade.** Explique primeiro o objetivo, quem pode usar cada ação e o que interrompe a operação. Mostre a configuração salva ao lado dos atalhos para editá-la e use ajuda curta junto aos campos. Separe operações em seleção, configuração, programação e revisão quando houver efeitos sobre clientes. Preserve o rascunho por empresa e permita voltar sem perder alterações. Exiba o motivo do bloqueio e uma ação segura para resolver cada caso. Antes de confirmar, mostre destinatários, conteúdo, quantidade máxima e horários. Use o cálculo oficial na previsão, identifique estimativas e faça a validação definitiva no serviço responsável pela ação. A homologação local usa clientes fictícios e transporte simulado.
+
 **Implementação identificada.** O backend carrega o [contexto comercial por empresa](../backend/app/services/empresa_context_service.py). O modelo de dados inclui vínculos da conversa com a conexão de canal e com o especialista responsável. O scheduler processa por empresa, e o worker resolve o destino e a sessão WAHA antes do envio.
 
 ## Pendências
@@ -78,5 +80,6 @@ O dashboard permite editar a configuração e os modelos e consultar agendamento
 
 ## Prioridades
 
-1. Concluir, testar e validar o Follow-up Automático antes de iniciar outros módulos.
-2. Retomar a Central WhatsApp integrada ao CRM somente após a conclusão do Follow-up.
+1. Concluir as ferramentas essenciais do CRM antes de investir em melhorias avançadas. Para cada ferramenta, concluir, validar, entregar e avançar para a próxima prioridade.
+2. Resolver os impedimentos reais e registrar as limitações conhecidas. Evoluir posteriormente segundo as necessidades verificadas dos clientes.
+3. Preparar a entrega da Central WhatsApp NOWEB preservando a Sofia institucional, o Follow-up Automático e os dados comerciais. Usar o [roteiro de entrega](12-entrega-central-noweb.md) para o corte da conexão #6.

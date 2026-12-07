@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 
 from components.graficos import grafico_donut
+from services.leads_service import resultados_leads
 
 
 def formatar_moeda(valor):
@@ -273,21 +274,8 @@ def render_resultados(leads):
     if "canal" not in leads.columns or leads["canal"].isna().all():
         leads["canal"] = leads["origem"]
 
-    status_normalizado = (
-        leads["status"]
-        .fillna("")
-        .astype(str)
-        .str.lower()
-    )
-
-    fechados_df = leads[
-        status_normalizado.str.contains("fechado", na=False)
-        & ~status_normalizado.str.contains("não fechado|nao fechado", na=False)
-    ]
-
-    nao_fechados_df = leads[
-        status_normalizado.str.contains("não fechado|nao fechado", na=False)
-    ]
+    fechados, nao_fechados = resultados_leads(leads["status"])
+    fechados_df, nao_fechados_df = leads[fechados], leads[nao_fechados]
 
     total = len(leads)
 

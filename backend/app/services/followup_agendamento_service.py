@@ -127,6 +127,7 @@ def criar_primeiro_agendamento(
         db.query(FollowupAgendamento)
         .filter(
             FollowupAgendamento.empresa_id == empresa_id,
+            FollowupAgendamento.modalidade == "automatico",
             or_(
                 FollowupAgendamento.lead_id == lead_id,
                 FollowupAgendamento.conversa_id == lead.conversa_id,
@@ -140,6 +141,11 @@ def criar_primeiro_agendamento(
         if existente.lead_id != lead_id:
             return None, "primeiro_followup_ja_agendado_na_conversa"
         return existente, "agendamento_ja_existe"
+
+    from app.services.followup_manual import sequencia_em_andamento
+
+    if sequencia_em_andamento(db, empresa_id=empresa_id, lead_id=lead_id, conversa_id=lead.conversa_id):
+        return None, "sequencia_ativa_ou_inconclusiva"
 
     configuracao = (
         db.query(FollowupConfiguracao)
@@ -201,14 +207,19 @@ def criar_proximo_agendamento(
         verificar_elegibilidade_primeiro_followup,
     )
 
-    if not agendamento_followup_ativo():
-        return None, "agendamento_desativado"
-
     if agendamento_anterior.status != "enviado":
         return None, "tentativa_anterior_nao_enviada"
 
     if enviado_em.tzinfo is None or enviado_em.utcoffset() is None:
         raise ValueError("Data de envio precisa conter fuso horario.")
+
+    if agendamento_anterior.modalidade == "manual":
+        from app.services.followup_manual import criar_proxima_manual
+
+        return criar_proxima_manual(db, agendamento_anterior, enviado_em)
+
+    if not agendamento_followup_ativo():
+        return None, "agendamento_desativado"
 
     empresa_id = agendamento_anterior.empresa_id
     lead_id = agendamento_anterior.lead_id
@@ -253,6 +264,7 @@ def criar_proximo_agendamento(
         .filter(
             FollowupAgendamento.empresa_id == empresa_id,
             FollowupAgendamento.lead_id == lead_id,
+            FollowupAgendamento.modalidade == "automatico",
             FollowupAgendamento.numero_tentativa == proxima_tentativa,
         )
         .first()

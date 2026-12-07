@@ -456,7 +456,7 @@ def render_funil(leads):
                             <div class="kanban-card-title">{nome}</div>
                             <p class="kanban-line">🧩 {produto}</p>
                             <div class="kanban-temperature">{emoji} {temperatura_html}</div>
-                            <p class="kanban-line">📊 Score {score}</p>
+                            <p class="kanban-line">📊 Pontuação {score}</p>
                             <p class="kanban-line">👨‍💼 {responsavel}</p>
                             <p class="kanban-line">📲 {canal}</p>
                         </div>

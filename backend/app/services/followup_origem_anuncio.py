@@ -1,50 +1,34 @@
-"""Validacao preliminar de referencias de anuncios WhatsApp."""
+"""Extrai a atribuição Click-to-WhatsApp de uma entrada autenticada da WAHA."""
 
 
-def analisar_referencia_anuncio(referencia: dict | None) -> dict:
-    """Analisa metadados sem consultar ou modificar o banco."""
+def _objeto(valor):
+    return valor if isinstance(valor, dict) else {}
 
-    resultado = {
-        "referencia_valida": False,
-        "anuncio_id": None,
-        "motivo": "referencia_ausente",
-    }
 
-    if not isinstance(referencia, dict) or not referencia:
-        return resultado
+def extrair_anuncio_ctwa_waha(mensagem: dict) -> str | None:
+    dados = _objeto(mensagem.get("_data"))
+    referencias = [mensagem.get("referral"), dados.get("referral")]
+    # NOWEB e GOWS expõem a mensagem do protocolo dentro de _data.
+    for chave in ("message", "Message"):
+        for conteudo in _objeto(dados.get(chave)).values():
+            contexto = _objeto(_objeto(conteudo).get("contextInfo"))
+            referencias.append(contexto.get("externalAdReply"))
 
-    anuncio_id = (
-        referencia.get("source_id")
-        or referencia.get("sourceId")
-        or referencia.get("ad_id")
-    )
+    anuncios = set()
+    for valor in referencias:
+        referencia = _objeto(valor)
+        origem = referencia.get("sourceType", referencia.get("source_type"))
+        anuncio = referencia.get("sourceId", referencia.get("source_id"))
+        clique = referencia.get("ctwaClid", referencia.get("ctwa_clid"))
+        if isinstance(anuncio, (str, int)) and not isinstance(anuncio, bool):
+            anuncio = str(anuncio).strip()
+        if (
+            isinstance(origem, str) and origem.strip().lower() == "ad"
+            and isinstance(anuncio, str) and anuncio.isascii() and anuncio.isdecimal()
+            and 0 < len(anuncio) <= 180
+            and isinstance(clique, str) and 0 < len(clique) <= 2048
+            and all(c.isascii() and (c.isalnum() or c in "-_+/=") for c in clique)
+        ):
+            anuncios.add(anuncio)
 
-    origem = (
-        referencia.get("source_type")
-        or referencia.get("sourceType")
-        or ""
-    )
-
-    if not isinstance(anuncio_id, (str, int)):
-        resultado["motivo"] = "identificador_anuncio_ausente"
-        return resultado
-
-    anuncio_id = str(anuncio_id).strip()
-
-    if not anuncio_id or len(anuncio_id) > 180:
-        resultado["motivo"] = "identificador_anuncio_invalido"
-        return resultado
-
-    if not isinstance(origem, str):
-        resultado["motivo"] = "tipo_origem_invalido"
-        return resultado
-
-    if origem.strip().lower() not in {"ad", "ads"}:
-        resultado["motivo"] = "origem_publicitaria_nao_comprovada"
-        return resultado
-
-    resultado["referencia_valida"] = True
-    resultado["anuncio_id"] = anuncio_id
-    resultado["motivo"] = "referencia_publicitaria_identificada"
-
-    return resultado
+    return next(iter(anuncios)) if len(anuncios) == 1 else None

@@ -3,6 +3,7 @@
 import os
 from datetime import datetime, timezone
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.models import Conversa, Lead, Mensagem
@@ -21,7 +22,7 @@ def agendamento_followup_ativo() -> bool:
 
 def consultar_primeira_resposta_confirmada(db: Session, *, empresa_id: int, conversa_id: int):
     return (
-        db.query(Mensagem.id, Mensagem.criado_em)
+        db.query(Mensagem.id, Mensagem.criado_em, Mensagem.remetente)
         .filter(
             Mensagem.empresa_id == empresa_id,
             Mensagem.conversa_id == conversa_id,
@@ -34,6 +35,24 @@ def consultar_primeira_resposta_confirmada(db: Session, *, empresa_id: int, conv
     )
 
 
+def _conversa_ctwa_confirmada(conversa: Conversa) -> bool:
+    return (
+        conversa.canal == "whatsapp"
+        and conversa.anuncio_referral_confirmado is True
+        and bool(conversa.anuncio_referral_id)
+    )
+
+
+def contato_descadastrado(db, conversa: Conversa) -> bool:
+    mesma_identidade = [Conversa.identificador == conversa.identificador]
+    if conversa.cliente_id is not None:
+        mesma_identidade.append(Conversa.cliente_id == conversa.cliente_id)
+    return db.query(Conversa.id).filter(
+        Conversa.empresa_id == conversa.empresa_id, Conversa.canal == "whatsapp",
+        Conversa.followup_descadastrado_em.isnot(None), or_(*mesma_identidade),
+    ).first() is not None
+
+
 def registrar_entrada_followup(
     db: Session, *, empresa_id: int, conversa_id: int, mensagem_id: int,
 ) -> None:
@@ -44,7 +63,10 @@ def registrar_entrada_followup(
     confirmada = consultar_primeira_resposta_confirmada(
         db, empresa_id=empresa_id, conversa_id=conversa_id,
     )
-    if confirmada is None or confirmada.id != mensagem_id:
+    if confirmada is None or confirmada.id != mensagem_id or confirmada.remetente != "agente":
+        return
+    conversa = db.query(Conversa).filter_by(id=conversa_id, empresa_id=empresa_id).first()
+    if conversa is None or not _conversa_ctwa_confirmada(conversa):
         return
 
     lead_atual = (
@@ -113,6 +135,11 @@ def verificar_elegibilidade_primeiro_followup(
     if conversa is None:
         return False, "vinculo_conversa_invalido"
 
+    if not _conversa_ctwa_confirmada(conversa):
+        return False, "origem_ctwa_nao_confirmada"
+    if contato_descadastrado(db, conversa):
+        return False, "contato_descadastrado"
+
     if lead.resumo_vendedor:
         return False, "lead_ja_qualificada"
 
@@ -172,6 +199,8 @@ def verificar_elegibilidade_primeiro_followup(
         return False, "primeira_resposta_sem_confirmacao_http"
 
     primeira_enviada = respostas_confirmadas[0]
+    if primeira_enviada.remetente != "agente":
+        return False, "primeira_resposta_nao_foi_da_sofia"
     # Nenhuma mensagem do cliente pode ocorrer depois da primeira
     # resposta da empresa. Isso impede reentrada apos interacao.
     indice_primeira_enviada = next(

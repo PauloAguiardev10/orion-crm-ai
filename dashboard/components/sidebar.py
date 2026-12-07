@@ -1,4 +1,5 @@
 
+import os
 from pathlib import Path
 
 import requests
@@ -6,13 +7,15 @@ import streamlit as st
 
 from database.db import conectar
 from services.empresa_contexto_service import listar_empresas_permitidas
+from styles.theme import estilizar_icones_menu
 
 
 @st.cache_data(ttl=30, show_spinner=False)
 def obter_status_whatsapp():
+    origem = os.getenv("ORION_API_INTERNA_URL", "http://127.0.0.1:8000").rstrip("/")
     try:
         resposta = requests.get(
-            "http://127.0.0.1:8000/status/waha",
+            f"{origem}/status/waha",
             timeout=3,
         )
         resposta.raise_for_status()
@@ -344,6 +347,7 @@ def render_sidebar():
             "🔥 Funil Comercial",
             "📊 Serviços e Canais",
             "📌 Resultados",
+            "📑 Relatórios",
             "🔌 Integrações",
             "⚙️ Configurações",
         ]
@@ -355,6 +359,7 @@ def render_sidebar():
             "admin_empresa",
         ]:
             menu.remove("🎯 Follow-up")
+            menu.remove("📑 Relatórios")
 
         # Empresas: acesso Orion e parceiros
         if nivel in [
@@ -372,7 +377,9 @@ def render_sidebar():
             "Menu",
             menu,
             key=CHAVE_MENU,
+            format_func=lambda opcao: opcao.split(" ", 1)[-1],
         )
+        estilizar_icones_menu(menu)
 
         st.markdown("---")
 

@@ -678,6 +678,7 @@ class Conversa(Base):
         String(180),
         nullable=True,
     )
+    followup_descadastrado_em = Column(DateTime(timezone=True), nullable=True)
 
     anuncio_referral_recebido_em = Column(
         DateTime(timezone=True),
@@ -861,6 +862,7 @@ class ConexaoCanal(Base):
     especialista_id = Column(Integer, nullable=True)
     nome_conexao = Column(String(100), nullable=True)
     gerenciada_crm = Column(Boolean, nullable=False, server_default="false")
+    noweb_simplificado = Column(Boolean, nullable=False, server_default="false")
     pareamento_waha_pendente = Column(Boolean, nullable=False, server_default="false")
     sofia_institucional = Column(Boolean, nullable=False, server_default="false")
     sofia_ativa = Column(Boolean, nullable=False, server_default="true")
@@ -987,6 +989,11 @@ class FollowupAgendamento(Base):
             "tentativas_envio >= 0",
             name="ck_followup_tentativas_envio",
         ),
+        CheckConstraint("modalidade IN ('automatico', 'manual')", name="ck_followup_modalidade"),
+        Index(
+            "ux_followup_lead_em_execucao", "empresa_id", "lead_id", unique=True,
+            postgresql_where=text("status IN ('pendente', 'processando')"),
+        ),
         CheckConstraint(
             "status IN ("
             "'pendente', 'processando', 'enviado', "
@@ -996,8 +1003,9 @@ class FollowupAgendamento(Base):
         UniqueConstraint(
             "empresa_id",
             "lead_id",
+            "sequencia_id",
             "numero_tentativa",
-            name="uq_followup_empresa_lead_tentativa",
+            name="uq_followup_empresa_lead_sequencia_tentativa",
         ),
     )
 
@@ -1011,6 +1019,11 @@ class FollowupAgendamento(Base):
 
     lead_id = Column(Integer, nullable=False)
     conversa_id = Column(Integer, nullable=True)
+    modalidade = Column(String(12), nullable=False, server_default="automatico")
+    sequencia_id = Column(String(32), nullable=False, server_default="automatico")
+    plano_manual = Column(JSON, nullable=True)
+    operador_manual_id = Column(Integer, nullable=True)
+    conexao_manual_id = Column(Integer, nullable=True)
 
     numero_tentativa = Column(
         Integer,

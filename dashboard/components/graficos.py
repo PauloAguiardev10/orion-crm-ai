@@ -1,4 +1,7 @@
+from datetime import datetime
+
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 
@@ -101,3 +104,41 @@ def grafico_donut(df, coluna, titulo):
         fig,
         use_container_width=True
     )
+
+def grafico_evolucao(principal, comparado, rotulos):
+    figura = go.Figure()
+    for nome, serie, traco in (("Analisado", principal, "solid"), ("Comparado", comparado, "dash")):
+        for i, cor in ((1, "#38bdf8"), (2, "#818cf8")):
+            if len(serie) == 1:
+                figura.add_bar(x=[datetime.strptime(serie[0][0], "%d/%m/%Y")], y=[serie[0][i]],
+                               name=f"{rotulos[i]} · {nome}", marker_color=cor, text=[serie[0][i]],
+                               textposition="outside", width=43_200_000)
+            elif serie:
+                figura.add_scatter(x=[datetime.strptime(r[0], "%d/%m/%Y") for r in serie], y=[r[i] for r in serie],
+                                    name=f"{rotulos[i]} · {nome}", mode="lines+markers",
+                                    line={"color": cor, "dash": traco}, hovertemplate="%{x|%d/%m/%Y} · %{y}<extra></extra>")
+    figura.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#111c33", height=320, barmode="group",
+                         margin={"l": 12, "r": 12, "t": 20, "b": 10}, xaxis_tickformat="%d/%m/%Y",
+                         yaxis={"rangemode": "tozero", "tickformat": "d"}, legend={"orientation": "h", "y": -.22})
+    st.plotly_chart(figura, width="stretch", config={"displayModeBar": False})
+
+
+def grafico_distribuicao(titulo, principal, comparado, unidade):
+    atual = {nome: total for nome, total, _ in principal}
+    anterior = {nome: total for nome, total, _ in comparado}
+    ordem = sorted(atual.keys() | anterior.keys(), key=lambda nome: (-atual.get(nome, 0), -anterior.get(nome, 0), nome))
+    destaques = ordem[:10][::-1]
+    if not destaques:
+        return
+    figura = go.Figure()
+    figura.add_bar(name="Período analisado", x=[atual.get(nome, 0) for nome in destaques], y=destaques,
+                   orientation="h", marker_color="#38bdf8")
+    if anterior:
+        figura.add_bar(name="Período comparado", x=[anterior.get(nome, 0) for nome in destaques], y=destaques,
+                       orientation="h", marker_color="#818cf8")
+    figura.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#111c33",
+                         title=titulo, barmode="group", height=160 + 34 * len(destaques),
+                         xaxis_title=unidade, xaxis_tickformat="d", legend={"orientation": "h", "y": -.2})
+    st.plotly_chart(figura, width="stretch", config={"displayModeBar": False})
+    if len(ordem) > len(destaques):
+        st.caption("Gráfico com até 10 grupos. A tabela e os relatórios incluem todos os grupos.")

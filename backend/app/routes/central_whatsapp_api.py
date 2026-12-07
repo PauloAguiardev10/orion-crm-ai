@@ -129,9 +129,12 @@ def consultar_contatos_waha(
         raise HTTPException(403, "consulta_contatos_desativada")
     if not any(c["id"] == conexao_id for c in listar_conexoes_para_inicio(identidade, db)):
         raise HTTPException(404, "conexao_indisponivel")
-    sessao = db.query(ConexaoCanal.sessao_waha).filter_by(
+    conexao = db.query(ConexaoCanal.sessao_waha, ConexaoCanal.noweb_simplificado).filter_by(
         id=conexao_id, empresa_id=identidade["empresa_id"],
-    ).scalar()
+    ).one_or_none()
+    if conexao is None or conexao.noweb_simplificado:
+        return {"contatos": [], "proxima": None}
+    sessao = conexao.sessao_waha
     try:
         autorizados = None if catalogo_comercial_ativo(sessao) else chats_autorizados_noweb(sessao)
         return listar_contatos_waha(sessao, deslocamento, busca, autorizados=autorizados)
@@ -152,9 +155,12 @@ def consultar_foto_da_conexao(
         c["id"] == conexao_id for c in listar_conexoes_para_inicio(identidade, db)
     ):
         raise HTTPException(404, "foto_indisponivel")
-    sessao = db.query(ConexaoCanal.sessao_waha).filter_by(
+    conexao = db.query(ConexaoCanal.sessao_waha, ConexaoCanal.noweb_simplificado).filter_by(
         id=conexao_id, empresa_id=identidade["empresa_id"],
-    ).scalar()
+    ).one_or_none()
+    if conexao is None or conexao.noweb_simplificado:
+        raise HTTPException(404, "foto_indisponivel")
+    sessao = conexao.sessao_waha
     if not catalogo_comercial_ativo(sessao) and chat_canonico(chat) not in chats_autorizados_noweb(sessao):
         raise HTTPException(404, "foto_indisponivel")
     try:
@@ -194,7 +200,12 @@ def iniciar_conversa(
     if existentes:
         if len(existentes) != 1 or existentes[0].especialista_id != titular.id:
             raise HTTPException(409, "conversa_indisponivel")
-        return {"id": existentes[0].id}
+        existente = existentes[0]
+        resultado = {"id": existente.id}
+        if not existente.telefone:
+            existente.telefone = telefone
+            db.commit()
+        return resultado
     conversa = Conversa(
         empresa_id=empresa, conexao_canal_id=conexao.id, especialista_id=titular.id,
         canal="whatsapp", identificador=identificador, telefone=telefone,
@@ -282,6 +293,8 @@ def solicitar_sincronizacao_noweb(
     try:
         conexao = obter_conexao(db, identidade, conexao_id)
         exigir_gerenciada(conexao)
+        if conexao.noweb_simplificado:
+            raise ErroGestaoWaha("historico_noweb_desativado", 409)
         if conexao.operacao_suspensa or conexao.pareamento_waha_pendente:
             raise ErroGestaoWaha("conexao_indisponivel", 409)
         if not (catalogo_comercial_ativo(conexao.sessao_waha) or chats_autorizados_noweb(conexao.sessao_waha)):
@@ -336,7 +349,7 @@ def importar_pagina_noweb(
     conexao = db.query(ConexaoCanal).filter_by(
         id=conversa.conexao_canal_id, empresa_id=identidade["empresa_id"], ativo=True,
         gerenciada_crm=True, provedor="waha", canal="whatsapp", operacao_suspensa=False,
-        pareamento_waha_pendente=False, sofia_institucional=False,
+        pareamento_waha_pendente=False, sofia_institucional=False, noweb_simplificado=False,
     ).with_for_update().one_or_none() if conversa is not None else None
     if (conexao is None or not destinatario_noweb_valido(conexao.sessao_waha, conversa.identificador)
             or (chat_canonico(conversa.identificador) not in chats_autorizados_noweb(conexao.sessao_waha)
@@ -417,6 +430,8 @@ def conectar_sessao_waha(
             if erro.status != 404:
                 raise
             transporte.criar(sessao)
+            if conexao.noweb_simplificado and transporte.consultar(sessao)["estado"] != "STOPPED":
+                raise ErroGestaoWaha("estado_waha_nao_suportado", 409)
             estado = "STOPPED"
         if estado == "WORKING" and not conexao.operacao_suspensa:
             return {"situacao": "conexao_solicitada"}
@@ -471,7 +486,7 @@ def confirmar_pareamento_waha(
             return {"situacao": "sem_pareamento_pendente"}
         estado = TransporteGestaoWaha(conexao.sessao_waha).consultar(conexao.sessao_waha)
         confirmar_numero_waha(db, conexao, estado)
-        if os.getenv("ORION_WAHA_HISTORICO_ATIVO") == "1":
+        if not conexao.noweb_simplificado and os.getenv("ORION_WAHA_HISTORICO_ATIVO") == "1":
             from app.services.central_whatsapp_sync import agendar_sincronizacao
 
             agendar_sincronizacao(db, conexao, antecipar=True)

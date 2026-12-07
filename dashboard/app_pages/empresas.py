@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 import streamlit as st
+from components.dados_comerciais import tabela_comercial
 
 from utils.tempo import agora_empresa
 
@@ -750,11 +751,10 @@ def render_empresas():
             unsafe_allow_html=True,
         )
     else:
-        st.dataframe(
-            empresas,
-            use_container_width=True,
-            hide_index=True,
-        )
+        tabela_comercial(empresas, {
+            "nome": "Empresa", "tipo": "Categoria", "parceiro_vinculado": "Parceiro", "plano": "Plano",
+            "nicho": "Segmento", "status": "Situação", "data_adesao": "Adesão", "data_vencimento": "Vencimento",
+        }, datas=("data_adesao", "data_vencimento"))
 
     st.markdown("---")
     st.markdown("## ➕ Nova empresa")

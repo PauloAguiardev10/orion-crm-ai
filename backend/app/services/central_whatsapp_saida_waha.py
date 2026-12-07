@@ -1,7 +1,8 @@
 from sqlalchemy import func
 
-from app.models.models import ConexaoCanal, Conversa, Mensagem
+from app.models.models import Cliente, ConexaoCanal, Conversa, Mensagem
 from app.services.central_whatsapp_ack import ACKS, aplicar_ack_pendente, bloquear_correlacao_ack
+from app.services.central_whatsapp_identidade import enriquecer_conversa_waha, localizar_conversa_comercial_waha
 from app.services.followup_destinatario_service import chat_id_whatsapp_valido
 from app.services.mensagem_service import registrar_mensagem
 from app.services.central_whatsapp_midia import midia_ativa
@@ -10,22 +11,28 @@ from app.services.followup_service import REMETENTE_SAIDA_APLICATIVO
 from app.services.waha_identificadores import aliases_chat, data_mensagem_waha, ids_waha_no_chat
 
 
-def saida_central_ja_vinculada(db, conexao, destinatario, mensagem_id):
+def saida_central_ja_vinculada(db, conexao, destinatario, mensagem_id, identidade=None):
     chats = aliases_chat(destinatario)
+    if identidade is not None and identidade.chat_alternativo:
+        chats += aliases_chat(identidade.chat_alternativo)
     ids = ids_waha_no_chat(mensagem_id, chats, saida=True)
-    conversas = db.query(Conversa.id).filter_by(
-        empresa_id=conexao.empresa_id, conexao_canal_id=conexao.id, canal="whatsapp",
-    ).filter(Conversa.identificador.in_(chats)).order_by(Conversa.id).with_for_update().limit(2).all()
-    return len(conversas) == 1 and db.query(Mensagem.id).filter(
+    if identidade is not None:
+        conversa = localizar_conversa_comercial_waha(db, conexao, destinatario, identidade, permitir_legada=False)
+    else:
+        conversas = db.query(Conversa.id).filter_by(
+            empresa_id=conexao.empresa_id, conexao_canal_id=conexao.id, canal="whatsapp",
+        ).filter(Conversa.identificador.in_(chats)).order_by(Conversa.id).with_for_update().limit(2).all()
+        conversa = conversas[0] if len(conversas) == 1 else None
+    return conversa is not None and db.query(Mensagem.id).filter(
         Mensagem.empresa_id == conexao.empresa_id, Mensagem.sessao_waha == conexao.sessao_waha,
         Mensagem.conexao_canal_id == conexao.id, Mensagem.from_me.is_(True),
         Mensagem.remetente == "humano", Mensagem.mensagem_id_waha.in_(ids),
-        Mensagem.conversa_id == conversas[0].id,
+        Mensagem.conversa_id == conversa.id,
     ).first() is not None
 
 
 def registrar_saida_aplicativo(
-    db, *, conexao, destinatario, mensagem_id, payload,
+    db, *, conexao, destinatario, mensagem_id, payload, identidade=None,
 ):
     if not isinstance(mensagem_id, str) or not 0 < len(mensagem_id) <= 180:
         return "id_invalido"
@@ -50,14 +57,15 @@ def registrar_saida_aplicativo(
     if not texto and not tem_midia:
         return "saida_sem_texto"
 
-    conversa = db.query(Conversa).filter_by(
-        empresa_id=conexao.empresa_id,
-        conexao_canal_id=conexao.id,
-        canal="whatsapp",
-    ).filter(Conversa.identificador.in_(aliases_chat(destinatario))).with_for_update().limit(2).all()
-    if len(conversa) > 1:
-        return "conversa_ambigua"
-    conversa = conversa[0] if conversa else None
+    if identidade is not None:
+        conversa = localizar_conversa_comercial_waha(db, conexao, destinatario, identidade, permitir_legada=False)
+    else:
+        conversas = db.query(Conversa).filter_by(
+            empresa_id=conexao.empresa_id, conexao_canal_id=conexao.id, canal="whatsapp",
+        ).filter(Conversa.identificador.in_(aliases_chat(destinatario))).with_for_update().limit(2).all()
+        if len(conversas) > 1:
+            return "conversa_ambigua"
+        conversa = conversas[0] if conversas else None
 
     if conversa is None:
         conversa = Conversa(
@@ -72,6 +80,16 @@ def registrar_saida_aplicativo(
         )
         db.add(conversa)
         db.flush()
+    if identidade is not None:
+        enriquecer_conversa_waha(conversa, identidade)
+        if (conversa.cliente_id is None and identidade.telefone
+                and conversa.telefone in (identidade.telefone, f"+{identidade.telefone}")):
+            clientes = db.query(Cliente.id).filter(
+                Cliente.empresa_id == conexao.empresa_id,
+                Cliente.telefone.in_((identidade.telefone, f"+{identidade.telefone}")),
+            ).limit(2).all()
+            if len(clientes) == 1:
+                conversa.cliente_id = clientes[0].id
 
     registro, criado = registrar_mensagem(
         db,

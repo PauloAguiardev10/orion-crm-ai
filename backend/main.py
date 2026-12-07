@@ -43,6 +43,9 @@ app = FastAPI(title="Agente SDR Forway", lifespan=ciclo_sync_noweb)
 
 from app.routes.followup_vendedor_api import router as followup_vendedor_router
 app.include_router(followup_vendedor_router)
+from app.routes.followup_manual_api import router as followup_manual_router
+
+app.include_router(followup_manual_router)
 
 from app.routes.central_whatsapp_api import router as central_whatsapp_router
 app.include_router(central_whatsapp_router)
@@ -53,7 +56,7 @@ montar_central_ui(app)
 
 @app.get("/status/waha")
 def status_waha():
-    resultado = consultar_saude_sessao("default")
+    resultado = consultar_saude_sessao(os.getenv("ORION_WAHA_STATUS_SESSAO", "default"))
 
     return {
         "status": resultado.status,
@@ -171,6 +174,8 @@ class MensagemRequest(BaseModel):
     _conexao_waha_id: int | None = PrivateAttr(default=None)
     _sessao_waha: str | None = PrivateAttr(default=None)
     _citacao_waha: str | None = PrivateAttr(default=None)
+    _identidade_comercial_waha = PrivateAttr(default=None)
+    _anuncio_ctwa_id: str | None = PrivateAttr(default=None)
     empresa_id: int = Field(default=1, ge=1)
     nome: str | None = None
     telefone: str | None = None
@@ -514,10 +519,22 @@ def receber_mensagem(dados: MensagemRequest):
             if conexao is None:
                 return {"erro": "conexao_indisponivel"}
             sofia_habilitada = conexao.sofia_ativa and not conexao.operacao_suspensa
-            conversa = localizar_conversa_entrada_waha(
-                db, empresa_id=dados.empresa_id, conexao_id=conexao.id, chat_id=dados.identificador,
-            )
+            identidade = dados._identidade_comercial_waha
+            if identidade is not None and conexao.gerenciada_crm and not conexao.sofia_institucional:
+                from app.services.central_whatsapp_identidade import (
+                    enriquecer_conversa_waha, localizar_conversa_comercial_waha,
+                )
+
+                conversa = localizar_conversa_comercial_waha(db, conexao, dados.identificador, identidade)
+                if conversa is not None:
+                    enriquecer_conversa_waha(conversa, identidade)
+            else:
+                identidade = None
+                conversa = localizar_conversa_entrada_waha(
+                    db, empresa_id=dados.empresa_id, conexao_id=conexao.id, chat_id=dados.identificador,
+                )
         else:
+            identidade = None
             institucional = db.query(ConexaoCanal.id).filter(
                 ConexaoCanal.id == Conversa.conexao_canal_id,
                 ConexaoCanal.empresa_id == dados.empresa_id,
@@ -535,7 +552,7 @@ def receber_mensagem(dados: MensagemRequest):
                 canal=dados.canal,
                 conexao_canal_id=dados._conexao_waha_id,
                 especialista_id=conexao.especialista_id if dados._conexao_waha_id is not None else None,
-                nome=dados.nome,
+                nome=identidade.nome if identidade is not None else dados.nome,
                 telefone=telefone_normalizado,
                 etapa="inicio",
                 historico="",
@@ -555,10 +572,11 @@ def receber_mensagem(dados: MensagemRequest):
             db.commit()
             db.refresh(conversa)
 
-        elif telefone_normalizado and conversa.telefone != telefone_normalizado:
+        elif (telefone_normalizado and conversa.telefone != telefone_normalizado
+              and (identidade is None or not conversa.telefone)):
             conversa.telefone = telefone_normalizado
 
-            if conversa.cliente_id:
+            if conversa.cliente_id and identidade is None:
                 cliente_vinculado = (
                     db.query(Cliente)
                     .filter(
@@ -575,32 +593,6 @@ def receber_mensagem(dados: MensagemRequest):
 
         elif dados._conexao_waha_id is not None:
             db.commit()
-
-        # Follow-up: registra referencia publicitaria preliminar.
-        # Referencia recebida nao equivale a campanha comprovada.
-        if dados.referencia_anuncio:
-            from datetime import datetime, timezone
-            from app.services.followup_origem_anuncio import (
-                analisar_referencia_anuncio,
-            )
-
-            analise_referral = analisar_referencia_anuncio(
-                dados.referencia_anuncio
-            )
-
-            if (
-                analise_referral["referencia_valida"]
-                and not conversa.anuncio_referral_id
-            ):
-                conversa.anuncio_referral_id = (
-                    analise_referral["anuncio_id"]
-                )
-                conversa.anuncio_referral_recebido_em = (
-                    datetime.now(timezone.utc)
-                )
-                # Nunca confirmar campanha apenas com metadados.
-                conversa.anuncio_referral_confirmado = False
-                db.commit()
 
         # Se o especialista já assumiu esta conversa no CRM,
         # a Sofia permanece em silêncio e não executa o fluxo da IA.
@@ -620,6 +612,7 @@ def receber_mensagem(dados: MensagemRequest):
             retornar_id=True,
             conexao_canal_id=dados._conexao_waha_id, sessao_waha=dados._sessao_waha,
             central_resposta_waha=dados._citacao_waha,
+            anuncio_ctwa_id=dados._anuncio_ctwa_id,
             criado_em=dados._criado_em_waha,
         )
 
@@ -1400,7 +1393,7 @@ def contato_interno_luciano(empresa_id, sessao, chat_id, autenticado, conexao_id
         ).one_or_none() is not None
 
 
-def processar_webhook_waha(payload: dict, autenticado: bool):
+def processar_webhook_waha(payload: dict, autenticado: bool, *, motor=None):
     evento = payload.get("event")
     if evento == "message.ack":
         if autenticado is not True:
@@ -1459,13 +1452,28 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
     correlacao = hashlib.sha256(id_log.encode(errors="surrogatepass")).hexdigest()[:16] if id_log else "-"
     logging.getLogger(__name__).info("waha_evento tipo=%s id_hash=%s assinado=%s", evento, correlacao, autenticado is True)
 
+    identidade_saida = None
+    destinatario_chave = None
     if autenticado is True and evento in ("message", "message.any") and mensagem.get("fromMe") is True:
         mensagem = dict(mensagem)
+        alias_comercial = isinstance(payload.get("session"), str) and payload["session"].startswith(PREFIXO)
+        if alias_comercial:
+            from app.services.central_whatsapp_identidade import destinatario_chave_waha, identidade_contato_waha
+            from app.services.followup_ids_waha import extrair_id_resposta_waha
+
+            mensagem_id = extrair_id_resposta_waha(mensagem, aceitar_aliases=True) or mensagem_id
+            destinatario_chave = destinatario_chave_waha(mensagem, mensagem_id, motor=motor)
         if not mensagem.get("to") and not mensagem.get("chatId"):
-            mensagem["to"] = chat_no_id_mensagem(mensagem_id, True)
+            mensagem["to"] = chat_no_id_mensagem(mensagem_id, True) or destinatario_chave
         for campo in ("to", "chatId"):
             if campo in mensagem:
                 mensagem[campo] = chat_canonico(mensagem[campo])
+        if alias_comercial:
+            destinatario = mensagem.get("to") or mensagem.get("chatId")
+            if chat_id_whatsapp_valido(destinatario):
+                identidade_saida = identidade_contato_waha(mensagem, destinatario, mensagem_id, saida=True, motor=motor)
+                if identidade_saida.chat_alternativo == mensagem.get("chatId") and identidade_saida.chat_alternativo:
+                    mensagem["chatId"] = destinatario
         payload = {**payload, "payload": mensagem}
 
     grupo = mensagem.get("to" if mensagem.get("fromMe") is True else "from")
@@ -1535,7 +1543,11 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
             saida_sem_source = (
                 "source" not in mensagem and conexao.gerenciada_crm and not conexao.sofia_institucional
                 and id_individual_waha(mensagem_id) is not None
-                and chat_canonico(chat_no_id_mensagem(mensagem_id, True)) == dados_saida["destinatario"]
+                and (
+                    chat_canonico(chat_no_id_mensagem(mensagem_id, True)) == dados_saida["destinatario"]
+                    or (conexao.noweb_simplificado and identidade_saida is not None and destinatario_chave is not None
+                        and destinatario_chave in (dados_saida["destinatario"], identidade_saida.chat_alternativo))
+                )
             )
             if (
                 autenticado is True
@@ -1548,7 +1560,16 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
                 db_saida.refresh(conexao, with_for_update=True)
                 if not conexao.ativo or conexao.operacao_suspensa:
                     return {"status": "ignorado", "motivo": "conexao_waha_suspensa"}
-                if saida_central_ja_vinculada(db_saida, conexao, dados_saida["destinatario"], mensagem_id):
+                identidade = identidade_saida if conexao.noweb_simplificado and not conexao.sofia_institucional else None
+                try:
+                    ja_vinculada = saida_central_ja_vinculada(
+                        db_saida, conexao, dados_saida["destinatario"], mensagem_id, identidade,
+                    )
+                except ValueError as erro:
+                    if str(erro) != "identidade_waha_ambigua":
+                        raise
+                    return {"status": "ignorado", "motivo": "destinatario_ambiguo"}
+                if ja_vinculada:
                     from app.services.central_whatsapp_ack import registrar_ack_waha
 
                     registrar_ack_waha(db_saida, {"session": conexao.sessao_waha, "payload": mensagem})
@@ -1561,7 +1582,7 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
                 )
                 motivo = registrar_saida_aplicativo(
                     db_saida, conexao=conexao, destinatario=dados_saida["destinatario"],
-                    mensagem_id=mensagem_id, payload=mensagem,
+                    mensagem_id=mensagem_id, payload=mensagem, identidade=identidade,
                 )
                 db_saida.commit()
                 return {"status": "processado",
@@ -1616,6 +1637,7 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
             "sessao": sessao,
         }
 
+    comercial = simplificada = False
     if autenticado is True:
         from app.services.followup_entrada_conexao_waha import (
             validar_conexao_entrada_waha,
@@ -1623,6 +1645,13 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
 
         with SessionLocal() as db_entrada:
             conexao_id, motivo = validar_conexao_entrada_waha(db_entrada, sessao, empresa_id)
+            if conexao_id is not None and sessao.startswith(PREFIXO) and mensagem.get("fromMe") is False:
+                perfil = db_entrada.query(ConexaoCanal.noweb_simplificado).filter_by(
+                    id=conexao_id, empresa_id=empresa_id, sessao_waha=sessao,
+                    gerenciada_crm=True, sofia_institucional=False,
+                ).one_or_none()
+                comercial = perfil is not None
+                simplificada = comercial and perfil.noweb_simplificado
         if conexao_id is None:
             return {"status": "ignorado", "motivo": motivo}
 
@@ -1636,6 +1665,13 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
             "chat_id": chat_id,
         }
 
+    identidade = None
+    if (comercial and evento in ("message", "message.any")
+            and mensagem.get("fromMe") is False and chat_id_whatsapp_valido(chat_id)):
+        from app.services.central_whatsapp_identidade import identidade_contato_waha
+
+        identidade = identidade_contato_waha(mensagem, chat_id, mensagem_id, motor=motor)
+
     from app.services.central_whatsapp_midia import midia_ativa
 
     if (
@@ -1644,13 +1680,16 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
         and isinstance(mensagem_id, str) and 0 < len(mensagem_id) <= 180
         and chat_id.endswith(("@c.us", "@lid")) and chat_id.split("@", 1)[0].isdigit()
     ):
-        from app.services.central_whatsapp_midia_entrada import registrar_midia_recebida
+        from app.services.central_whatsapp_midia_entrada import FALHA_TEMPORARIA_MIDIA, registrar_midia_recebida
 
         with SessionLocal() as db_midia:
             situacao = registrar_midia_recebida(
                 db_midia, empresa_id=empresa_id, conexao_id=conexao_id, sessao=sessao,
                 chat_id=chat_id, mensagem_id=mensagem_id, payload=mensagem,
+                identidade=identidade,
             )
+        if situacao == FALHA_TEMPORARIA_MIDIA and sessao.startswith(PREFIXO):
+            raise HTTPException(503, FALHA_TEMPORARIA_MIDIA)
         return {"status": "processado", "motivo": situacao}
 
     if not isinstance(texto, str) or not texto.strip():
@@ -1734,6 +1773,16 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
                 )
 
                 if mensagem_cliente is not None:
+                    if identidade is not None:
+                        conexao = db_recuperacao.query(ConexaoCanal).filter_by(
+                            id=conexao_id, empresa_id=empresa_id, sessao_waha=sessao, ativo=True,
+                            gerenciada_crm=True, sofia_institucional=False, operacao_suspensa=False,
+                        ).with_for_update().one_or_none()
+                        if conexao is not None:
+                            from app.services.central_whatsapp_identidade import enriquecer_conversa_waha
+
+                            conversa = db_recuperacao.get(Conversa, mensagem_cliente.conversa_id)
+                            enriquecer_conversa_waha(conversa, identidade)
                     processar_resposta_cliente_followup(
                         db_recuperacao, mensagem=mensagem_cliente,
                     )
@@ -1762,36 +1811,9 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
             "chat_id": chat_id,
         }
 
-    telefone_real = obter_telefone_real_waha(
-        chat_id,
-        sessao,
-        empresa_id,
-    )
-    chave = dados_internos.get("key")
-    if (not telefone_real and autenticado is True and mensagem.get("fromMe") is False
-            and chat_id.endswith("@lid") and isinstance(chave, dict)
-            and id_individual_waha(mensagem_id) is not None
-            and chave.get("fromMe") is False and chave.get("remoteJid") == chat_id
-            and chave.get("id") == id_individual_waha(mensagem_id)):
-        alternativo = chat_canonico(chave.get("remoteJidAlt"))
-        if isinstance(alternativo, str) and alternativo.endswith("@c.us"):
-            with SessionLocal() as db_entrada:
-                comercial = db_entrada.query(ConexaoCanal.id).filter_by(
-                    id=conexao_id, empresa_id=empresa_id, gerenciada_crm=True,
-                    sofia_institucional=False, sofia_ativa=False,
-                ).first()
-            if comercial:
-                telefone_real = telefone_confirmado_waha(alternativo)
-
-    # Metadados de anuncio, quando fornecidos pelo WAHA.
-    # Ainda nao representam campanha comprovada.
-    referencia_anuncio = None
-    if isinstance(dados_internos, dict):
-        referencia_anuncio = dados_internos.get("referral")
-    if referencia_anuncio is None:
-        referencia_anuncio = mensagem.get("referral")
-    if not isinstance(referencia_anuncio, dict):
-        referencia_anuncio = None
+    telefone_real = identidade.telefone if identidade is not None else None
+    if not telefone_real and not simplificada:
+        telefone_real = obter_telefone_real_waha(chat_id, sessao, empresa_id)
 
     dados = MensagemRequest(
         empresa_id=empresa_id,
@@ -1801,10 +1823,14 @@ def processar_webhook_waha(payload: dict, autenticado: bool):
         identificador=chat_id,
         mensagem=texto,
         mensagem_id_externo=mensagem_id,
-        referencia_anuncio=referencia_anuncio,
     )
     if autenticado is True:
+        from app.services.followup_origem_anuncio import extrair_anuncio_ctwa_waha
+
+        if mensagem.get("fromMe") is False and mensagem_id and chat_id.endswith(("@c.us", "@lid")):
+            dados._anuncio_ctwa_id = extrair_anuncio_ctwa_waha(mensagem)
         dados._conexao_waha_id = conexao_id
+        dados._identidade_comercial_waha = identidade
         from app.services.central_whatsapp_citacoes import extrair_citacao_waha
         from app.services.waha_identificadores import data_mensagem_waha
 

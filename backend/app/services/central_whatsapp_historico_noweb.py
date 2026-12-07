@@ -177,6 +177,9 @@ def aliases_contato(contato, identificador):
 def sincronizar_conversa_noweb(db, conexao, conversa_id, *, exigir_contato_confirmado=False,
                               deslocamento=0, ate=None, pagina=False, desde=None, captura=None, chat_waha=None,
                               recuperar_apos=None):
+    if conexao.noweb_simplificado:
+        raise ValueError("historico_noweb_desativado")
+
     def agendar_midia(registro, ident):
         from app.services.central_whatsapp_eventos_mensagem import aplicar_eventos_pendentes
 

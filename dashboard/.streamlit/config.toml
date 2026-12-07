@@ -1,2 +1,24 @@
 [server]
+
 enableStaticServing = true
+
+[theme]
+base = "dark"
+primaryColor = "#487FBA"
+backgroundColor = "#0B172A"
+secondaryBackgroundColor = "#12233B"
+textColor = "#EDF5FE"
+borderColor = "#304865"
+grayColor = "#7691AD"
+grayBackgroundColor = "#15253B"
+grayTextColor = "#B0C4DA"
+dataframeBorderColor = "#304865"
+dataframeHeaderBackgroundColor = "#142943"
+dataframeHeaderTextColor = "#EDF5FE"
+showWidgetBorder = true
+baseRadius = "0.55rem"
+buttonRadius = "0.55rem"
+
+[theme.sidebar]
+backgroundColor = "#07101F"
+secondaryBackgroundColor = "#10213A"

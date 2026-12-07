@@ -1,4 +1,5 @@
 import streamlit as st
+from components.dados_comerciais import tabela_comercial
 import pandas as pd
 
 from textwrap import dedent
@@ -753,10 +754,12 @@ def render_dados_atualizados():
         )
 
     else:
-        st.dataframe(
-            leads.head(10),
-            width="stretch",
-            hide_index=True,
+        tabela_comercial(
+            leads.head(10), {
+                "nome": "Cliente", "empresa": "Empresa do cliente", "telefone": "Telefone",
+                "produto": "Serviço de interesse", "temperatura": "Temperatura", "score": "Pontuação",
+                "responsavel": "Responsável", "status": "Situação comercial", "criado_em": "Entrada",
+            }, horarios=("criado_em",),
         )
 
 

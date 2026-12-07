@@ -23,6 +23,12 @@ STATUS_LISTA = [
 ]
 
 
+def resultados_leads(status):
+    normalizado = status.fillna("").astype(str).str.lower()
+    nao_fechados = normalizado.str.contains("não fechado|nao fechado", na=False)
+    return normalizado.str.contains("fechado", na=False) & ~nao_fechados, nao_fechados
+
+
 def garantir_colunas_leads():
     """
     No PostgreSQL, as tabelas e colunas já foram criadas.
@@ -33,7 +39,7 @@ def garantir_colunas_leads():
     return None
 
 
-def carregar_leads(empresa_id=1):
+def carregar_leads(empresa_id=1, *, faixa=None, analitico=False):
 
     garantir_colunas_leads()
 
@@ -47,12 +53,12 @@ def carregar_leads(empresa_id=1):
                 leads.especialista_id,
                 leads.empresa_id,
 
-                clientes.nome,
+                COALESCE(NULLIF(BTRIM(clientes.nome), ''), NULLIF(BTRIM(conversa_lead.nome), '')) AS nome,
                 clientes.empresa,
                 clientes.telefone,
                 clientes.canal,
 
-                (
+                CASE WHEN NOT %(analitico)s THEN (
                     SELECT conversas.historico
                     FROM conversas
                     WHERE conversas.canal = clientes.canal
@@ -63,7 +69,7 @@ def carregar_leads(empresa_id=1):
                       AND conversas.empresa_id = leads.empresa_id
                     ORDER BY conversas.id DESC
                     LIMIT 1
-                ) AS historico,
+                ) END AS historico,
 
                 leads.produto,
                 leads.temperatura,
@@ -94,20 +100,30 @@ def carregar_leads(empresa_id=1):
                 ON clientes.id = leads.cliente_id
                AND clientes.empresa_id = leads.empresa_id
 
+            LEFT JOIN conversas AS conversa_lead
+                ON conversa_lead.id = leads.conversa_id
+               AND conversa_lead.empresa_id = leads.empresa_id
+
             LEFT JOIN especialistas
                 ON especialistas.id = leads.especialista_id
                AND especialistas.empresa_id = leads.empresa_id
 
-            WHERE leads.empresa_id = %s
+            WHERE leads.empresa_id = %(empresa)s
+              AND (%(inicio)s::timestamp IS NULL OR leads.criado_em >= %(inicio)s)
+              AND (%(fim)s::timestamp IS NULL OR leads.criado_em < %(fim)s)
 
             ORDER BY leads.id DESC
             """,
             conn,
-            params=(empresa_id,),
+            params=dict(empresa=empresa_id, analitico=analitico, inicio=faixa[0] if faixa else None,
+                        fim=faixa[1] if faixa else None),
         )
 
     finally:
         conn.close()
+
+    if analitico:
+        return leads
 
     if not leads.empty:
 

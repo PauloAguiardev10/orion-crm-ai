@@ -37,6 +37,8 @@ def validar_midia(nome, mime, dados):
         mime = next((tipo for tipo, formato in FORMATOS.items() if extensao in formato[2]), "")
     if mime == "audio/opus":
         mime = "audio/ogg"
+    if mime == "application/mp4":
+        mime = "video/mp4"
     formato = FORMATOS.get(mime)
     if not formato or not NOME_SEGURO.fullmatch(nome):
         raise ValueError("formato_ou_nome_invalido")
@@ -96,6 +98,8 @@ class ErroHTTPArquivoWaha(ValueError):
 
 def baixar_midia_waha(midia, *, sessao, mensagem_id, timeout=(3, 8)):
     mime = str(midia.get("mimetype") or "").partition(";")[0].strip().lower()
+    if mime == "application/mp4":
+        mime = "video/mp4"
     if mime not in FORMATOS or midia.get("error"):
         raise ValueError("formato_indisponivel")
     # Reconstrói a URL com a origem configurada e aceita apenas o arquivo

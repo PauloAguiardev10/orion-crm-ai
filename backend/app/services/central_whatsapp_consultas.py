@@ -65,7 +65,8 @@ def listar_conversas(
 ):
     # As interpolações contêm apenas cláusulas constantes, com parâmetros SQL.
     consulta = text(f"""
-        SELECT c.id, c.identificador, c.nome, c.telefone, c.status_atendimento,
+        SELECT c.id, c.identificador, COALESCE(NULLIF(btrim(cliente_central.nome), ''), c.nome) AS nome,
+               c.telefone, c.status_atendimento,
                c.atualizado_em, c.conexao_canal_id, c.especialista_id,
                responsavel.usuario_id AS especialista_usuario_id,
                responsavel.nome AS responsavel_nome,
@@ -95,6 +96,8 @@ def listar_conversas(
                ultima.texto AS ultima_mensagem, ultima.tipo AS ultimo_tipo, ultima.id AS ultima_mensagem_id,
                ultima.criado_em AS ultima_mensagem_em
         {VINCULOS_CONVERSA}
+        LEFT JOIN clientes cliente_central ON cliente_central.empresa_id = c.empresa_id
+            AND cliente_central.id = c.cliente_id
         LEFT JOIN LATERAL (
             SELECT m.id, m.texto, m.tipo, m.criado_em FROM mensagens m WHERE {ESCOPO_MENSAGEM}
             ORDER BY m.criado_em DESC NULLS LAST, m.id DESC LIMIT 1
@@ -104,7 +107,7 @@ def listar_conversas(
             (:conexao_id IS NULL OR c.conexao_canal_id = :conexao_id)
             AND (:responsavel_id IS NULL OR COALESCE(c.especialista_id, 0) = :responsavel_id)
             AND (:status IS NULL OR c.status_atendimento = :status)
-            AND (:busca IS NULL OR strpos(lower(COALESCE(c.nome, '')), :busca) > 0
+            AND (:busca IS NULL OR strpos(lower(COALESCE(NULLIF(btrim(cliente_central.nome), ''), c.nome, '')), :busca) > 0
                 OR strpos(lower(c.identificador), :busca) > 0
                 OR strpos(lower(COALESCE(ultima.texto, '')), :busca) > 0)
         ))

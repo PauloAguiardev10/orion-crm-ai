@@ -32,7 +32,7 @@ LOCK_SYNC_NOWEB = 707241002
 def conexoes_elegiveis(db):
     return db.query(ConexaoCanal).filter_by(
         provedor="waha", canal="whatsapp", ativo=True, operacao_suspensa=False,
-        pareamento_waha_pendente=False, sofia_institucional=False, gerenciada_crm=True,
+        pareamento_waha_pendente=False, sofia_institucional=False, gerenciada_crm=True, noweb_simplificado=False,
     ).filter(ConexaoCanal.sessao_waha.startswith(PREFIXO))
 
 
@@ -53,6 +53,8 @@ def escopo_conexao(sessao):
 
 
 def agendar_sincronizacao(db, conexao, *, antecipar=False):
+    if conexao.noweb_simplificado:
+        return
     escopo = escopo_conexao(conexao.sessao_waha)
     if not escopo:
         return
@@ -178,6 +180,7 @@ def executar_passo(db, agora=None):
         JOIN waha_numeros_verificados n ON n.conexao_id = c.id
         WHERE c.ativo AND c.gerenciada_crm AND NOT c.operacao_suspensa
           AND NOT c.pareamento_waha_pendente AND NOT c.sofia_institucional
+          AND NOT c.noweb_simplificado
           AND c.provedor = 'waha' AND c.canal = 'whatsapp'
           AND c.sessao_waha LIKE :prefixo AND s.executar_em <= :agora
         ORDER BY s.executar_em, s.conexao_id LIMIT 1 FOR UPDATE OF s, c SKIP LOCKED

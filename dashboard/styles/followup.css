@@ -1,0 +1,134 @@
+:is(.st-key-followup_painel, .st-key-relatorios_painel) {
+    background: linear-gradient(155deg, #111c33, #0b1120 54%);
+    border: 1px solid #294466;
+    border-radius: 18px;
+    padding: clamp(.7rem, 1.3vw, 1.4rem);
+}
+[data-testid="stAppViewContainer"] :is(.st-key-followup_painel, .st-key-relatorios_painel) h1 {
+    display: block !important;
+    color: #edf6ff;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [data-testid="stMetric"] {
+    padding: .85rem 1rem;
+    background: linear-gradient(145deg, #142943, #101a2c);
+    border: 1px solid #2b5276;
+    border-radius: 12px;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [data-testid="stMetricValue"] { color: #7dd3fc; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [role="tab"][aria-selected="true"] { color: #7dd3fc !important; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .st-key-followup_card_quente button {
+    color: #ffb4a9; background: #452327; border-color: #a64d50;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .st-key-followup_card_morna button {
+    color: #ffd888; background: #413022; border-color: #97652e;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .st-key-followup_card_fria button {
+    color: #a5ddff; background: #18334b; border-color: #3777a4;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .followup-previa {
+    background: #123b37;
+    border: 1px solid #2c6b5d;
+    border-radius: 12px 2px 12px 12px;
+    color: #e7fbf3;
+    width: fit-content;
+    max-width: 75%;
+    margin-left: auto;
+    padding: .8rem 1.1rem;
+    overflow-wrap: anywhere;
+}
+
+:is(.st-key-followup_painel, .st-key-relatorios_painel) {
+    --orion-control: var(--orion-bg-2, #0b1224);
+    --orion-row: #0b172a;
+    --orion-row-alt: #101f36;
+    --orion-head: #142943;
+    --orion-line: #294466;
+    --orion-focus: var(--orion-cyan, #22d3ee);
+    --orion-ink: var(--orion-text, #f8fafc);
+    color-scheme: dark;
+    scrollbar-color: #3777a4 #0b1224;
+}
+
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is([data-baseweb="input"], [data-baseweb="base-input"], [data-baseweb="textarea"],
+    [data-baseweb="select"] > div, button[data-testid*="Button-secondary"], [data-testid="stExpander"] details,
+    [data-testid="stForm"], [data-testid="stNumberInput"] button) {
+    background: var(--orion-control) !important;
+    border-color: var(--orion-line) !important;
+    color: var(--orion-ink) !important;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is([data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div):focus-within {
+    border-color: var(--orion-focus) !important;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [data-testid="stExpander"] summary {
+    background: var(--orion-head);
+    color: var(--orion-ink);
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [data-testid="stExpander"] summary:hover { color: #7dd3fc; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is(.orion-tabela, .st-key-orion_selecao_leads) {
+    border: 1px solid var(--orion-line);
+    border-radius: .7rem;
+    background: var(--orion-row);
+    color: var(--orion-ink);
+    overflow: auto;
+    scrollbar-color: #3777a4 #0b1224;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-tabela { max-height: 32rem; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-tabela table { width: 100%; border-collapse: separate; border-spacing: 0; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-tabela :is(th, td) {
+    padding: .65rem .75rem;
+    min-width: 7rem;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--orion-line);
+    overflow-wrap: anywhere;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-tabela th { position: sticky; top: 0; z-index: 1; background: var(--orion-head); color: #e0f2fe; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-tabela tbody tr:nth-child(odd) { background: var(--orion-row); }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-tabela tbody tr:nth-child(even) { background: var(--orion-row-alt); }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-tabela td:first-child { min-width: 12rem; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-tabela td:has(.orion-bloqueio) { min-width: 17rem; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-bloqueio { color: #fde3a7; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-temperatura.quente { color: #ffaaa9; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-temperatura.morna { color: #fcd584; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-temperatura.fria { color: #7dd3fc; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-score { display: inline-grid; min-width: 3rem; gap: .2rem; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) progress { width: 100%; height: .4rem; appearance: none; border: 0; background: #244467; border-radius: 1rem; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) progress::-webkit-progress-bar { background: #244467; border-radius: 1rem; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) progress::-webkit-progress-value { background: #38bdf8; border-radius: 1rem; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) progress::-moz-progress-bar { background: #38bdf8; border-radius: 1rem; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .st-key-orion_selecao_leads > [data-testid="stVerticalBlock"] { gap: 0; min-width: 54rem; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .st-key-orion_cabecalho,
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [class*="st-key-orion_linha_"] {
+    border-bottom: 1px solid var(--orion-line);
+    padding: .55rem .65rem;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .st-key-orion_cabecalho { background: var(--orion-head); font-weight: 650; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-titulo-celula { color: #e0f2fe; font-size: .84rem; white-space: normal; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [class*="st-key-orion_linha_0_"] { background: var(--orion-row); }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [class*="st-key-orion_linha_1_"] { background: var(--orion-row-alt); }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) .orion-celula { display: block; overflow-wrap: anywhere; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is(.orion-tabela, input, summary, [role="slider"]):focus-visible {
+    outline: 2px solid var(--orion-focus);
+    outline-offset: 2px;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is(h2, h3, h4, label, [data-testid="stMetricLabel"],
+    [data-testid="stMarkdownContainer"] p, [data-testid="stText"], [role="tab"]) {
+    color: #e0ecf8;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is([data-testid="stCaptionContainer"] p, [data-testid="stSliderTickBar"] p) {
+    color: #a6bbd1;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is(input, textarea)::placeholder { color: #a0b5ce !important; opacity: 1; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is([data-testid="stTextInput"], [data-testid="stNumberInput"], [data-testid="stTextArea"])
+    :is(input, textarea) { background: var(--orion-control); color: var(--orion-ink); }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is([data-testid="stAlertContainer"], [data-testid="stAlert"]) [data-testid="stMarkdownContainer"] p {
+    color: inherit;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [data-testid="stAlertContainer"][kind="info"] {
+    background: #142943; color: #bae6fd; border: 1px solid #294466;
+}
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [role="tablist"] { border-color: #294466 !important; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) [role="tab"][aria-selected="true"] > div:empty { background: #38bdf8 !important; }
+:is(.st-key-followup_painel, .st-key-relatorios_painel) :is(.st-key-followup_card_quente, .st-key-followup_card_morna, .st-key-followup_card_fria) button p {
+    color: inherit;
+}

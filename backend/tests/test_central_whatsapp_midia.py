@@ -2,10 +2,46 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
-from app.services.central_whatsapp_midia import baixar_midia_waha, enviar_midia_waha, validar_midia
+import requests
+
+from app.services.central_whatsapp_midia import ErroHTTPArquivoWaha, baixar_midia_waha, enviar_midia_waha, validar_midia
 
 
 class MidiaWhatsAppTest(unittest.TestCase):
+    def test_application_mp4_e_video_apenas_com_extensao_e_assinatura_validas(self):
+        self.assertEqual(validar_midia("video.mp4", "application/mp4", b"\x00\x00\x00\x18ftyp"), "video/mp4")
+        with self.assertRaises(ValueError):
+            validar_midia("video.mp4", "application/mp4", b"%PDF-1.7")
+
+    def test_falhas_de_download_retentaveis_apenas_no_perfil_simplificado(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "sqlite://", "PYTHON_DOTENV_DISABLED": "1"}):
+            from app.services import central_whatsapp_midia_entrada as entrada
+        registro = Mock(tipo="midia", midia_url=None, conexao_canal_id=None)
+        parametros = {
+            "registro": registro, "empresa_id": 1, "sessao": "default", "mensagem_id": "teste",
+            "payload": {"media": {"url": "https://waha.invalid/api/files/teste.pdf"}},
+        }
+        temporarias = (
+            requests.Timeout(), requests.ConnectionError(), requests.exceptions.ChunkedEncodingError(),
+            *(ErroHTTPArquivoWaha(status) for status in (408, 429, 500, 502, 503, 504)),
+        )
+        definitivas = (
+            requests.exceptions.SSLError(), ValueError("formato inválido"),
+            *(ErroHTTPArquivoWaha(status) for status in (302, 401, 403, 404, 410)),
+        )
+        with patch.object(entrada, "baixar_midia_waha") as download, patch.object(entrada, "guardar_midia") as guardar:
+            for erro, esperado in (
+                *((falha, entrada.FALHA_TEMPORARIA_MIDIA) for falha in temporarias),
+                *((falha, "arquivo_indisponivel") for falha in definitivas),
+            ):
+                with self.subTest(erro=type(erro), status=getattr(erro, "status", None)):
+                    download.side_effect = erro
+                    self.assertEqual(entrada.anexar_midia_waha(Mock(), **parametros), "arquivo_indisponivel")
+                    self.assertEqual(
+                        entrada.anexar_midia_waha(Mock(), **parametros, permitir_retentativa=True), esperado,
+                    )
+            guardar.assert_not_called()
+
     def test_noweb_baixa_oga_com_id_individual_na_sessao_correta(self):
         id_individual = "A" * 32
         mensagem_id = f"false_5511999900111@c.us_{id_individual}"

@@ -1,4 +1,7 @@
 import streamlit as st
+from html import escape
+
+from components.dados_comerciais import texto_comercial
 
 from services.leads_service import (
     atualizar_lead,
@@ -19,10 +22,7 @@ MOTIVOS_PERDA = [
 
 def valor_seguro(lead, coluna, padrao="Não informado"):
     try:
-        valor = lead[coluna]
-        if valor is None or str(valor).lower() in ["none", "nan", ""]:
-            return padrao
-        return valor
+        return texto_comercial(lead[coluna], padrao)
     except Exception:
         return padrao
 
@@ -414,14 +414,14 @@ def render_leads(leads):
         st.markdown(
             f"""
             <div class="lead-card">
-                <div class="lead-title">#{lead_id} - {nome}</div>
-                <div class="lead-line">🏢 {empresa}</div>
-                <div class="lead-line">📲 {telefone}</div>
-                <div class="lead-line">📡 {canal}</div>
-                <div class="lead-line">🧩 {produto}</div>
-                <div class="lead-line">🔥 {temperatura} • Score {score}</div>
-                <div class="lead-line">📌 {status_atual}</div>
-                <div class="lead-line">👨‍💼 {responsavel_atual}</div>
+                <div class="lead-title">{escape(str(nome))}</div>
+                <div class="lead-line">🏢 {escape(str(empresa))}</div>
+                <div class="lead-line">📲 {escape(str(telefone))}</div>
+                <div class="lead-line">📡 {escape(str(canal))}</div>
+                <div class="lead-line">🧩 {escape(str(produto))}</div>
+                <div class="lead-line">🔥 {escape(str(temperatura))} • Pontuação {escape(str(score))}</div>
+                <div class="lead-line">📌 {escape(str(status_atual))}</div>
+                <div class="lead-line">👨‍💼 {escape(str(responsavel_atual))}</div>
             </div>
             """,
             unsafe_allow_html=True
@@ -431,7 +431,7 @@ def render_leads(leads):
 
         with c1:
             novo_status = st.selectbox(
-                f"Status Lead #{lead_id}",
+                "Situação comercial",
                 STATUS_LISTA,
                 index=STATUS_LISTA.index(status_atual)
                 if status_atual in STATUS_LISTA
@@ -449,7 +449,7 @@ def render_leads(leads):
             opcoes_lead = opcoes_responsavel if vinculo_atual in opcoes_responsavel else [*opcoes_responsavel, vinculo_atual]
             nomes_opcoes = [nome for _, nome in opcoes_lead]
             especialista_id, responsavel = st.selectbox(
-                f"Responsável Lead #{lead_id}",
+                "Responsável",
                 opcoes_lead,
                 index=opcoes_lead.index(vinculo_atual),
                 format_func=lambda item: (
@@ -471,7 +471,7 @@ def render_leads(leads):
 
             with n1:
                 valor_negocio = st.number_input(
-                    f"Valor do contrato Lead #{lead_id}",
+                    "Valor do contrato",
                     min_value=0.0,
                     value=float(valor_atual or 0),
                     step=100.0,
@@ -480,7 +480,7 @@ def render_leads(leads):
 
             with n2:
                 mensalidade = st.number_input(
-                    f"Mensalidade Lead #{lead_id}",
+                    "Mensalidade",
                     min_value=0.0,
                     value=float(mensalidade_atual or 0),
                     step=100.0,
@@ -500,14 +500,14 @@ def render_leads(leads):
             )
 
             motivo_perda = st.selectbox(
-                f"Motivo da perda Lead #{lead_id}",
+                "Motivo da perda",
                 MOTIVOS_PERDA,
                 index=index_motivo,
                 key=f"motivo_perda_{lead_id}"
             )
 
             observacao_comercial = st.text_area(
-                f"Observação comercial Lead #{lead_id}",
+                "Observação comercial",
                 value=str(observacao_atual or ""),
                 key=f"observacao_comercial_{lead_id}"
             )
@@ -521,8 +521,16 @@ def render_leads(leads):
             mensalidade = float(mensalidade_atual or 0)
             observacao_comercial = str(observacao_atual or "")
 
+        if st.session_state.get("nivel") in {"orion_admin", "parceiro_admin", "admin_empresa"}:
+            from app_pages.followup_manual import abrir_followup_manual
+
+            st.button(
+                "Iniciar Follow-up", key=f"followup_lead_{lead_id}",
+                on_click=abrir_followup_manual, args=(lead_id,),
+            )
+
         if st.button(
-            f"Salvar Lead #{lead_id}",
+            "Salvar lead",
             key=f"salvar_{lead_id}"
         ):
             atualizada = atualizar_lead(

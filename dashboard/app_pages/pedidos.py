@@ -1,4 +1,5 @@
 import streamlit as st
+from components.dados_comerciais import rotulos_cadastro, tabela_comercial, texto_comercial
 
 from services.pedidos_service import (
     listar_pedidos,
@@ -349,11 +350,12 @@ def render_pedidos():
 
     else:
 
-        st.dataframe(
-            pedidos,
-            use_container_width=True,
-            hide_index=True
-        )
+        tabela_comercial(pedidos, {
+            "cliente_nome": "Cliente", "cliente": "Cliente", "produto_nome": "Produto", "produto": "Produto",
+            "quantidade": "Quantidade", "valor_total": "Total (R$)", "status_pedido": "Situação do pedido",
+            "status": "Situação do pedido", "status_pagamento": "Pagamento", "forma_pagamento": "Forma de pagamento",
+            "origem": "Origem", "vendido_por": "Vendedor", "criado_em": "Cadastro",
+        }, horarios=("criado_em",))
 
     st.markdown("---")
 
@@ -391,17 +393,16 @@ def render_pedidos():
 
         return
 
-    pedidos_dict = {
-
-        f"Pedido #{row['id']} - {row['cliente_nome']}":
-        row
-
-        for _, row in pedidos.iterrows()
-    }
-
+    pedidos_dict = {row["id"]: row for _, row in pedidos.iterrows()}
+    rotulos_pedidos = rotulos_cadastro({
+        chave: f"{texto_comercial(row.get('cliente_nome', row.get('cliente')), 'Cliente não informado')} · "
+        f"{texto_comercial(row.get('produto_nome', row.get('produto')), 'Produto não informado')}"
+        for chave, row in pedidos_dict.items()
+    })
     pedido_escolhido = st.selectbox(
         "Selecionar pedido",
-        list(pedidos_dict.keys())
+        list(pedidos_dict),
+        format_func=rotulos_pedidos.get,
     )
 
     pedido = pedidos_dict[pedido_escolhido]

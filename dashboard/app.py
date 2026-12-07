@@ -35,6 +35,7 @@ from utils.bloqueio import (
 from app_pages.visao_geral import render_visao_geral
 from app_pages.leads import render_leads
 from app_pages.followup import render_followup
+from app_pages.relatorios import render_relatorios
 from app_pages.produtos import render_produtos
 from app_pages.pedidos import render_pedidos
 from app_pages.conversas import render_conversas
@@ -264,6 +265,7 @@ TITULOS_PAGINAS = {
     "🔥 Funil Comercial": "🔥 Funil Comercial",
     "📊 Serviços e Canais": "📊 Serviços e Canais",
     "📌 Resultados": "📌 Resultados Comerciais",
+    "📑 Relatórios": "📑 Relatórios",
     "🔌 Integrações": "🔌 Integrações",
     "⚙️ Configurações": "⚙️ Configurações Operacionais",
     "🏢 Empresas": "🏢 Empresas",
@@ -485,9 +487,8 @@ if empresa_bloqueada():
 # CARREGAMENTO DE LEADS
 # ============================================================
 
-leads = carregar_leads(
-    st.session_state.empresa_id
-)
+if pagina != "📑 Relatórios":
+    leads = carregar_leads(st.session_state.empresa_id)
 
 
 # ============================================================
@@ -544,7 +545,7 @@ with st.sidebar:
 
 # A Visão Geral já possui cabeçalho próprio.
 
-if pagina not in ("🏠 Visão Geral", "💬 Conversas"):
+if pagina not in ("🏠 Visão Geral", "💬 Conversas", "🎯 Follow-up"):
 
     render_titulo_pagina(pagina)
 
@@ -610,6 +611,10 @@ elif pagina == "📊 Serviços e Canais":
 elif pagina == "📌 Resultados":
 
     render_resultados(leads)
+
+
+elif pagina == "📑 Relatórios":
+    render_relatorios()
 
 
 elif pagina == "🔌 Integrações":

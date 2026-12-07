@@ -21,6 +21,7 @@ def registrar_mensagem(
     sessao_waha: str | None = None,
     central_resposta_waha: str | None = None,
     criado_em: datetime | None = None,
+    anuncio_ctwa_id: str | None = None,
 ) -> tuple[Mensagem | None, bool]:
     """Registra uma mensagem sem efetuar commit da transacao."""
 
@@ -72,6 +73,17 @@ def registrar_mensagem(
         if existente is not None:
             return existente, False
 
+    if (
+        anuncio_ctwa_id and conversa.canal == "whatsapp"
+        and from_me is False and remetente == "cliente"
+        and not db.query(Mensagem.id).filter_by(
+            empresa_id=empresa_id, conversa_id=conversa_id,
+        ).first()
+    ):
+        conversa.anuncio_referral_id = anuncio_ctwa_id
+        conversa.anuncio_referral_recebido_em = func.now()
+        conversa.anuncio_referral_confirmado = True
+
     registro = Mensagem(
         empresa_id=empresa_id,
         conversa_id=conversa_id,
@@ -100,7 +112,7 @@ def registrar_mensagem(
             processar_resposta_cliente_followup,
         )
 
-        processar_resposta_cliente_followup(db, mensagem=registro)
+        processar_resposta_cliente_followup(db, mensagem=registro, criado_em_origem=criado_em)
 
     if criado_em is not None:
         registro.criado_em = criado_em
@@ -121,6 +133,7 @@ def persistir_mensagem_segura(
     sessao_waha: str | None = None,
     central_resposta_waha: str | None = None,
     criado_em: datetime | None = None,
+    anuncio_ctwa_id: str | None = None,
 ) -> str | tuple[str, int | None]:
     """Retorna o resultado e, opcionalmente, o ID interno."""
 
@@ -142,6 +155,7 @@ def persistir_mensagem_segura(
             conexao_canal_id=conexao_canal_id, sessao_waha=sessao_waha,
             central_resposta_waha=central_resposta_waha,
             criado_em=criado_em,
+            anuncio_ctwa_id=anuncio_ctwa_id,
         )
 
         db.commit()

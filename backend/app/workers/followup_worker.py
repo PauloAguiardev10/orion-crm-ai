@@ -481,10 +481,13 @@ def preparar_destino_followup(
     if configuracao is None or not configuracao.ativo:
         return None, "followup_empresa_desativado"
 
-    if agendamento.numero_tentativa > configuracao.quantidade_tentativas:
+    from app.services.followup_manual import etapa_manual
+
+    manual = agendamento.modalidade == "manual"
+    if not manual and agendamento.numero_tentativa > configuracao.quantidade_tentativas:
         return None, "limite_tentativas_atingido"
 
-    modelo = (
+    modelo = etapa_manual(agendamento) if manual else (
         db.query(FollowupModeloMensagem)
         .filter(
             FollowupModeloMensagem.empresa_id == empresa_id,
@@ -494,7 +497,8 @@ def preparar_destino_followup(
         .first()
     )
 
-    if modelo is None or not isinstance(modelo.texto, str) or not modelo.texto.strip():
+    texto = modelo.get("texto") if manual and modelo else getattr(modelo, "texto", None)
+    if not isinstance(texto, str) or not texto.strip():
         return None, "modelo_mensagem_indisponivel"
 
     return {
@@ -502,7 +506,7 @@ def preparar_destino_followup(
         "agendamento_id": agendamento_id,
         "sessao": sessao,
         "chat_id": chat_id,
-        "texto": modelo.texto,
+        "texto": texto,
     }, "destino_preparado"
 
 

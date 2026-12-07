@@ -1118,6 +1118,9 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
             self.assertEqual(recusada.json()["detail"], "limite_sessoes_provedor")
             transporte.iniciar.assert_not_called()
             transporte.criar.side_effect = None
+            transporte.consultar.side_effect = [
+                ErroGestaoWaha("recurso_waha_indisponivel", 404), {"estado": "STOPPED", "numero": None},
+            ]
             self.assertEqual(self.client.post(caminho + "/conectar", headers=headers).status_code, 200)
             transporte.iniciar.assert_called_once_with(transporte.criar.call_args.args[0])
             transporte.consultar.side_effect = None

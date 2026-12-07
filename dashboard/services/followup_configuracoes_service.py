@@ -3,6 +3,119 @@
 from database.db import conectar
 
 
+MODELOS_PADRAO_ORION = (
+    (1, 180, "Olá! Tudo bem? Vi que ainda não conseguimos continuar nossa conversa. Gostaria de saber mais sobre como podemos ajudar?"),
+    (2, 1440, "Olá! Passando para saber se ainda podemos ajudar você. Se tiver alguma dúvida, estamos à disposição."),
+    (3, 2880, "Olá! Este é nosso último contato por enquanto. Se precisar de ajuda futuramente, será um prazer conversar com você."),
+)
+
+
+def listar_leads_followup_manual(empresa_id, *, nivel, empresa_login_id):
+    validar_acesso_configuracoes_followup(nivel=nivel, empresa_login_id=empresa_login_id, empresa_id=empresa_id)
+    conn = conectar()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT l.id, coalesce(nullif(trim(cliente.nome), ''), c.nome) AS nome,
+                       coalesce(nullif(trim(cliente.telefone), ''), c.telefone) AS telefone,
+                       l.temperatura, l.score, coalesce(e.nome, nullif(l.responsavel, 'Não atribuído')) AS vendedor,
+                       l.criado_em AS entrada,
+                       l.origem, l.produto AS servico, l.status, c.followup_descadastrado_em,
+                       contato.ultimo_contato, contato.ultima_entrada, contato.ultimo_envio
+                FROM leads l
+                LEFT JOIN conversas c ON c.empresa_id=l.empresa_id AND c.id=l.conversa_id
+                LEFT JOIN clientes cliente ON cliente.empresa_id=l.empresa_id
+                    AND cliente.id=coalesce(l.cliente_id,c.cliente_id)
+                LEFT JOIN especialistas e ON e.empresa_id=l.empresa_id
+                    AND e.id=coalesce(l.especialista_id,c.especialista_id)
+                LEFT JOIN LATERAL (
+                    SELECT max(m.criado_em) AS ultimo_contato,
+                           max(m.criado_em) FILTER (WHERE m.from_me IS FALSE) AS ultima_entrada,
+                           max(m.criado_em) FILTER (WHERE m.from_me IS TRUE) AS ultimo_envio
+                    FROM mensagens m WHERE m.empresa_id=l.empresa_id AND m.conversa_id=c.id
+                ) contato ON true
+                WHERE l.empresa_id=%s ORDER BY l.criado_em DESC, l.id DESC
+            """, (int(empresa_id),))
+            colunas = [campo[0] for campo in cursor.description]
+            return [dict(zip(colunas, linha)) for linha in cursor.fetchall()]
+    finally:
+        conn.close()
+
+
+def listar_opcoes_followup_manual(empresa_id, *, nivel, empresa_login_id):
+    validar_acesso_configuracoes_followup(nivel=nivel, empresa_login_id=empresa_login_id, empresa_id=empresa_id)
+    conn = conectar()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT 'vendedor', nome FROM especialistas WHERE empresa_id = %s
+                UNION SELECT 'servico', nome FROM servicos WHERE empresa_id = %s
+                UNION SELECT 'origem', origem FROM leads WHERE empresa_id = %s
+            """, (empresa_id, empresa_id, empresa_id))
+            opcoes = {"vendedor": set(), "servico": set(), "origem": set()}
+            for campo, valor in cursor.fetchall():
+                if valor and valor.strip():
+                    opcoes[campo].add(valor)
+            return opcoes
+    finally:
+        conn.close()
+
+
+def restaurar_padrao_followup(empresa_id, *, nivel, empresa_login_id):
+    validar_acesso_configuracoes_followup(nivel=nivel, empresa_login_id=empresa_login_id, empresa_id=empresa_id)
+    conn = conectar()
+    try:
+        with conn:
+            with conn.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE followup_configuracoes SET ativo=FALSE, modo='padrao_orion', quantidade_tentativas=3,
+                        fuso_horario='America/Sao_Paulo', segunda_sexta_inicio='08:00', segunda_sexta_fim='18:00',
+                        sabado_ativo=TRUE, sabado_inicio='08:00', sabado_fim='12:00',
+                        domingo_ativo=FALSE, atualizado_em=now() WHERE empresa_id=%s
+                """, (int(empresa_id),))
+                if cursor.rowcount != 1:
+                    raise ValueError("Crie a configuração da empresa antes de restaurá-la.")
+                cursor.execute("DELETE FROM followup_modelos_mensagem WHERE empresa_id=%s", (int(empresa_id),))
+                cursor.executemany("""
+                    INSERT INTO followup_modelos_mensagem (empresa_id, numero_tentativa, intervalo_minutos, texto)
+                    VALUES (%s, %s, %s, %s)
+                """, [(int(empresa_id), *modelo) for modelo in MODELOS_PADRAO_ORION])
+    finally:
+        conn.close()
+
+
+def inicializar_configuracoes_followup(empresa_id: int, *, nivel: str, empresa_login_id: int) -> None:
+    """Cria a configuração recomendada, desativada, para uma empresa nova."""
+    validar_acesso_configuracoes_followup(nivel=nivel, empresa_login_id=empresa_login_id, empresa_id=empresa_id)
+    conn = conectar()
+    try:
+        with conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO followup_configuracoes
+                        (empresa_id, ativo, modo, quantidade_tentativas, fuso_horario,
+                         segunda_sexta_inicio, segunda_sexta_fim, sabado_ativo, sabado_inicio, sabado_fim, domingo_ativo)
+                    VALUES (%s, FALSE, 'padrao_orion', 3, 'America/Sao_Paulo',
+                            '08:00', '18:00', TRUE, '08:00', '12:00', FALSE)
+                    ON CONFLICT (empresa_id) DO NOTHING
+                    RETURNING empresa_id
+                    """,
+                    (int(empresa_id),),
+                )
+                if cursor.fetchone() is not None:
+                    cursor.executemany(
+                        """
+                        INSERT INTO followup_modelos_mensagem (empresa_id, numero_tentativa, intervalo_minutos, texto)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (empresa_id, numero_tentativa) DO NOTHING
+                        """,
+                        [(int(empresa_id), *modelo) for modelo in MODELOS_PADRAO_ORION],
+                    )
+    finally:
+        conn.close()
+
+
 def carregar_configuracoes_followup(
     empresa_id: int,
     *,
@@ -98,8 +211,9 @@ def salvar_configuracoes_followup(
     sabado_inicio,
     sabado_fim,
     domingo_ativo: bool,
+    ativo: bool | None = None,
 ) -> None:
-    """Salva configuracoes operacionais sem ativar disparos."""
+    """Salva a política da empresa. As flags globais do worker são independentes."""
 
     from datetime import time
 
@@ -142,6 +256,7 @@ def salvar_configuracoes_followup(
                 """
                 UPDATE followup_configuracoes
                 SET
+                    ativo = COALESCE(%s, ativo),
                     modo = 'personalizado',
                     quantidade_tentativas = %s,
                     segunda_sexta_inicio = %s,
@@ -154,6 +269,7 @@ def salvar_configuracoes_followup(
                 WHERE empresa_id = %s
                 """,
                 (
+                    ativo,
                     quantidade_tentativas,
                     segunda_sexta_inicio,
                     segunda_sexta_fim,
@@ -232,7 +348,7 @@ def salvar_modelo_mensagem_followup(
     texto: str,
     ativo: bool,
 ) -> None:
-    """Atualiza um modelo existente da empresa autorizada."""
+    """Cria ou atualiza o modelo na empresa autorizada."""
 
     validar_acesso_configuracoes_followup(
         nivel=nivel,
@@ -260,16 +376,19 @@ def salvar_modelo_mensagem_followup(
         with conn.cursor() as cursor:
             cursor.execute(
                 """
-                UPDATE followup_modelos_mensagem
-                SET
-                    intervalo_minutos = %s,
-                    texto = %s,
-                    ativo = %s,
+                INSERT INTO followup_modelos_mensagem
+                    (empresa_id, numero_tentativa, intervalo_minutos, texto, ativo)
+                SELECT empresa_id, %s, %s, %s, %s
+                FROM followup_configuracoes
+                WHERE empresa_id = %s AND %s <= quantidade_tentativas
+                ON CONFLICT (empresa_id, numero_tentativa) DO UPDATE SET
+                    intervalo_minutos = EXCLUDED.intervalo_minutos,
+                    texto = EXCLUDED.texto,
+                    ativo = EXCLUDED.ativo,
                     atualizado_em = NOW()
-                WHERE empresa_id = %s
-                  AND numero_tentativa = %s
                 """,
                 (
+                    numero_tentativa,
                     intervalo_minutos,
                     texto,
                     bool(ativo),
@@ -324,21 +443,45 @@ def listar_agendamentos_followup(
             cursor.execute(
                 """
                 SELECT
-                    id,
-                    empresa_id,
-                    lead_id,
-                    conversa_id,
-                    numero_tentativa,
-                    agendado_para,
-                    status,
-                    tentativas_envio,
-                    enviado_em,
-                    cancelado_em,
-                    erro_envio,
-                    criado_em
-                FROM followup_agendamentos
-                WHERE empresa_id = %s
-                ORDER BY criado_em DESC, id DESC
+                    a.id,
+                    a.empresa_id,
+                    a.lead_id,
+                    a.conversa_id,
+                    COALESCE(NULLIF(BTRIM(cliente.nome), ''), NULLIF(BTRIM(conversa.nome), '')) AS cliente_nome,
+                    a.modalidade, lead.temperatura,
+                    COALESCE(especialista.nome, NULLIF(lead.responsavel, 'Não atribuído')) AS vendedor,
+                    recuperacao.resposta_em,
+                    a.numero_tentativa,
+                    a.agendado_para,
+                    a.status,
+                    a.tentativas_envio,
+                    a.enviado_em,
+                    a.cancelado_em,
+                    a.erro_envio,
+                    a.criado_em
+                FROM followup_agendamentos a
+                LEFT JOIN conversas conversa ON conversa.id = a.conversa_id AND conversa.empresa_id = a.empresa_id
+                LEFT JOIN leads lead ON lead.id = a.lead_id AND lead.empresa_id = a.empresa_id
+                LEFT JOIN clientes cliente ON cliente.id = COALESCE(conversa.cliente_id, lead.cliente_id)
+                    AND cliente.empresa_id = a.empresa_id
+                LEFT JOIN especialistas especialista ON especialista.empresa_id=a.empresa_id
+                    AND especialista.id=COALESCE(lead.especialista_id, conversa.especialista_id)
+                LEFT JOIN LATERAL (
+                    SELECT min(m.criado_em) AS resposta_em
+                    FROM mensagens m
+                    WHERE a.status='enviado' AND m.empresa_id=a.empresa_id AND m.conversa_id=a.conversa_id
+                      AND m.from_me IS FALSE AND m.remetente='cliente'
+                      AND (m.criado_em AT TIME ZONE 'UTC') > a.enviado_em
+                      AND NOT EXISTS (
+                          SELECT 1 FROM followup_agendamentos posterior
+                          WHERE posterior.empresa_id=a.empresa_id AND posterior.conversa_id=a.conversa_id
+                            AND posterior.status='enviado'
+                            AND (posterior.enviado_em, posterior.id) > (a.enviado_em,a.id)
+                            AND posterior.enviado_em <= (m.criado_em AT TIME ZONE 'UTC')
+                      )
+                ) recuperacao ON true
+                WHERE a.empresa_id = %s
+                ORDER BY a.criado_em DESC, a.id DESC
                 LIMIT %s
                 """,
                 (empresa_id, limite),

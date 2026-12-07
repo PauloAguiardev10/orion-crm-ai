@@ -26,7 +26,7 @@ def _conexao(db, job, *, bloquear=False):
     consulta = db.query(ConexaoCanal).filter_by(
         id=job["conexao_id"], empresa_id=job["empresa_id"], sessao_waha=job["sessao"],
         ativo=True, gerenciada_crm=True, sofia_institucional=False, operacao_suspensa=False,
-        pareamento_waha_pendente=False, canal="whatsapp", provedor="waha",
+        pareamento_waha_pendente=False, noweb_simplificado=False, canal="whatsapp", provedor="waha",
     )
     return (consulta.with_for_update() if bloquear else consulta).first()
 
@@ -68,6 +68,7 @@ def executar_midia(db, agora=None):
             AND c.sessao_waha = j.sessao
         WHERE NOT j.concluido AND j.executar_em <= :agora
           AND c.ativo AND c.gerenciada_crm AND NOT c.sofia_institucional
+          AND NOT c.noweb_simplificado
           AND NOT c.operacao_suspensa AND NOT c.pareamento_waha_pendente
           AND c.canal = 'whatsapp' AND c.provedor = 'waha'
         ORDER BY j.executar_em, j.mensagem_id LIMIT 1 FOR UPDATE OF j SKIP LOCKED

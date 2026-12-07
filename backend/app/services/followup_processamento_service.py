@@ -8,9 +8,7 @@ from app.models.models import (
     FollowupConfiguracao,
     FollowupModeloMensagem,
 )
-from app.services.followup_service import (
-    verificar_elegibilidade_primeiro_followup,
-)
+from app.services.followup_manual import etapa_manual, verificar_agendamento
 
 
 def processar_agendamento_pendente(
@@ -51,11 +49,7 @@ def processar_agendamento_pendente(
     if agendamento.agendado_para > agora:
         return "ignorado", "agendamento_ainda_nao_venceu"
 
-    elegivel, motivo = verificar_elegibilidade_primeiro_followup(
-        db,
-        empresa_id=empresa_id,
-        lead_id=agendamento.lead_id,
-    )
+    elegivel, motivo = verificar_agendamento(db, agendamento)
 
     if not elegivel:
         agendamento.status = "cancelado"
@@ -66,13 +60,27 @@ def processar_agendamento_pendente(
     return "elegivel", "aguardando_etapa_de_envio"
 
 
-def processar_resposta_cliente_followup(db, *, mensagem) -> None:
+def processar_resposta_cliente_followup(db, *, mensagem, criado_em_origem=None) -> None:
     """Aplica a resposta ao follow-up dentro da transação da mensagem."""
     from app.models.models import Lead
     from app.services.followup_service import consultar_primeira_resposta_confirmada
 
     if mensagem.from_me is not False or mensagem.remetente != "cliente":
         return
+
+    texto = (mensagem.texto or "").strip().casefold().rstrip(".!")
+    if texto in {"stop", "sair", "descadastrar", "quero me descadastrar", "não quero receber mensagens"}:
+        conversa = db.query(Conversa).filter_by(
+            id=mensagem.conversa_id, empresa_id=mensagem.empresa_id,
+        ).with_for_update().first()
+        if conversa is not None:
+            conversa.followup_descadastrado_em = datetime.now(timezone.utc)
+        cancelar_followups_pendentes_por_resposta(db, empresa_id=mensagem.empresa_id, conversa_id=mensagem.conversa_id)
+    else:
+        cancelar_followups_pendentes_por_resposta(
+            db, empresa_id=mensagem.empresa_id, conversa_id=mensagem.conversa_id,
+            modalidade="manual", resposta_em=criado_em_origem or mensagem.criado_em,
+        )
 
     primeira = consultar_primeira_resposta_confirmada(
         db, empresa_id=mensagem.empresa_id, conversa_id=mensagem.conversa_id,
@@ -105,6 +113,8 @@ def cancelar_followups_pendentes_por_resposta(
     empresa_id: int,
     conversa_id: int,
     agora: datetime | None = None,
+    modalidade: str | None = None,
+    resposta_em: datetime | None = None,
 ) -> int:
     """
     Cancela follow-ups pendentes quando o cliente responde.
@@ -151,6 +161,12 @@ def cancelar_followups_pendentes_por_resposta(
     cancelados = 0
 
     for agendamento in agendamentos:
+        if modalidade and agendamento.modalidade != modalidade:
+            continue
+        if resposta_em is not None:
+            data_resposta = resposta_em if resposta_em.tzinfo else resposta_em.replace(tzinfo=timezone.utc)
+            if data_resposta <= agendamento.entrada_lead_em:
+                continue
         if (
             agendamento.status == "processando"
             and agendamento.envio_iniciado_em is not None
@@ -243,11 +259,7 @@ def reservar_agendamento_pendente(
         if agendamento is None:
             continue
 
-        elegivel, motivo = verificar_elegibilidade_primeiro_followup(
-            db,
-            empresa_id=empresa_id,
-            lead_id=agendamento.lead_id,
-        )
+        elegivel, motivo = verificar_agendamento(db, agendamento)
 
         if not elegivel:
             agendamento.status = "cancelado"
@@ -462,11 +474,11 @@ def confirmar_inicio_envio_followup(
     ):
         return False, "reserva_expirada"
 
-    elegivel, motivo = verificar_elegibilidade_primeiro_followup(
-        db,
-        empresa_id=empresa_id,
-        lead_id=agendamento.lead_id,
-    )
+    elegivel, motivo = verificar_agendamento(db, agendamento)
+    if elegivel and agendamento.modalidade == "manual":
+        config = db.query(FollowupConfiguracao).filter_by(empresa_id=empresa_id, ativo=True).first()
+        if config is None:
+            elegivel, motivo = False, "followup_empresa_desativado"
 
     if not elegivel:
         agendamento.status = "cancelado"
@@ -631,11 +643,7 @@ def autorizar_envio_followup_reservado(
     ):
         return False, "reserva_expirada"
 
-    elegivel, motivo = verificar_elegibilidade_primeiro_followup(
-        db,
-        empresa_id=empresa_id,
-        lead_id=agendamento.lead_id,
-    )
+    elegivel, motivo = verificar_agendamento(db, agendamento)
 
     if not elegivel:
         agendamento.status = "cancelado"
@@ -663,7 +671,8 @@ def autorizar_envio_followup_reservado(
         )
         return False, "followup_empresa_desativado"
 
-    if agendamento.numero_tentativa > configuracao.quantidade_tentativas:
+    manual = agendamento.modalidade == "manual"
+    if not manual and agendamento.numero_tentativa > configuracao.quantidade_tentativas:
         agendamento.status = "cancelado"
         agendamento.cancelado_em = agora
         agendamento.atualizado_em = agora
@@ -673,7 +682,7 @@ def autorizar_envio_followup_reservado(
         )
         return False, "limite_tentativas_atingido"
 
-    modelo = (
+    modelo = etapa_manual(agendamento) if manual else (
         db.query(FollowupModeloMensagem)
         .filter(
             FollowupModeloMensagem.empresa_id == empresa_id,

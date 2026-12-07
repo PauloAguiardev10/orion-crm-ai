@@ -382,7 +382,7 @@ def render_especialistas(leads):
                 <div class="lead-title">{nome}</div>
                 <div class="lead-line">🏢 {empresa}</div>
                 <div class="lead-line">🧩 {produto}</div>
-                <div class="lead-line">📊 Score {score}</div>
+                <div class="lead-line">📊 Pontuação {score}</div>
                 <div class="lead-line">🔥 {temperatura}</div>
                 <div class="lead-line">📲 {canal}</div>
                 <div class="lead-line">📌 {status}</div>
