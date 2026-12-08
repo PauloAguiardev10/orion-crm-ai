@@ -108,3 +108,11 @@ O candidato não adiciona migrações. Se houver schema faltante, pare e aprove 
 O FastAPI registra POST /mensagem sem autenticação de rota. O webhook WAHA chama o manipulador internamente em Python. O caminho HTTP pode ficar fora da lista de rotas públicas sem interromper o webhook. Valide os consumidores HTTP existentes e preserve-os em uma entrada privada com controle de rede ou autenticação entre serviços. Restrinja o FastAPI a loopback, socket Unix ou rede privada acessível pelos consumidores aprovados.
 
 Verifique externamente que um POST com JSON vazio em /mensagem e /mensagem/ recebe bloqueio do proxy, sem redirecionamento para a aplicação. Confirme também que o endereço ou a porta direta estão inacessíveis externamente. Um erro de validação do FastAPI indica que a chamada atravessou o perímetro. Valide o webhook assinado e as integrações internas separadamente.
+
+## Logos personalizadas do dashboard
+
+Mantenha os uploads em `/var/lib/orion-sdr/logos`, incluído no backup da VPS. A conta do dashboard precisa ler os arquivos e gravar no diretório. Restrinja a escrita às contas de serviço e operação autorizadas. As referências existentes em `empresas.logo_path` permanecem relativas a `dashboard`.
+
+Na adoção inicial, preserve um backup dos diretórios `dashboard/assets/logos` existentes. Compare os arquivos de mesmo nome por hash e resolva divergências antes da troca. Copie os originais para o armazenamento persistente e confirme que os arquivos referenciados pelo banco abrem antes de substituir o diretório local pelo vínculo simbólico.
+
+Em cada publicação, antes de iniciar o candidato, aponte `dashboard/assets/logos` para `/var/lib/orion-sdr/logos`. O Git ignora os uploads. Confirme com `readlink -f` que todas as revisões habilitadas e a revisão de rollback usam o mesmo destino. Verifique a leitura e a gravação com a conta do dashboard e confira as logos em sessões de empresas distintas. Em rollback, mantenha o armazenamento compartilhado e o vínculo da revisão restaurada, preservando os uploads feitos após a publicação.

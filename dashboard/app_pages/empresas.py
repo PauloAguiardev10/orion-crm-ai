@@ -1,4 +1,5 @@
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import re
 import unicodedata
 from datetime import datetime, timedelta
@@ -48,7 +49,7 @@ SERVICOS_PREMIUM = [
 ]
 
 
-def salvar_logo_empresa(arquivo_logo, empresa_id):
+def salvar_logo_empresa(arquivo_logo, empresa_id, *, nivel, empresa_login_id):
     """
     Salva o logotipo da empresa no dashboard.
     """
@@ -82,11 +83,6 @@ def salvar_logo_empresa(arquivo_logo, empresa_id):
         / "logos"
     )
 
-    pasta_logos.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
     nome_arquivo = (
         f"empresa_{int(empresa_id)}{extensao}"
     )
@@ -96,9 +92,35 @@ def salvar_logo_empresa(arquivo_logo, empresa_id):
         / nome_arquivo
     )
 
-    destino.write_bytes(
-        arquivo_logo.getvalue()
-    )
+    conexao = conectar()
+    try:
+        with conexao, conexao.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id FROM empresas
+                WHERE id = %s AND (
+                    (%s = 'orion_admin' AND tipo IN ('parceiro', 'cliente'))
+                    OR (%s = 'parceiro_admin' AND tipo = 'cliente' AND parceiro_id = %s)
+                )
+                FOR UPDATE
+                """,
+                (int(empresa_id), nivel, nivel, empresa_login_id),
+            )
+            if cursor.fetchone() is None:
+                raise PermissionError("Você não tem permissão para alterar a logo desta empresa.")
+
+            pasta_logos.mkdir(parents=True, exist_ok=True)
+            temporario = None
+            try:
+                with NamedTemporaryFile(dir=pasta_logos, delete=False) as arquivo:
+                    temporario = Path(arquivo.name)
+                    arquivo.write(arquivo_logo.getvalue())
+                temporario.replace(destino)
+            finally:
+                if temporario is not None:
+                    temporario.unlink(missing_ok=True)
+    finally:
+        conexao.close()
 
     return (
         f"assets/logos/{nome_arquivo}"
@@ -915,6 +937,8 @@ def render_empresas():
                     novo_logo_path = salvar_logo_empresa(
                         nova_empresa_logo,
                         empresa_id,
+                        nivel=nivel,
+                        empresa_login_id=empresa_id_logada,
                     )
 
                     conn_logo = conectar()
@@ -1351,6 +1375,8 @@ def render_empresas():
                     novo_logo_path = salvar_logo_empresa(
                         nova_logo_arquivo,
                         empresa_id,
+                        nivel=nivel,
+                        empresa_login_id=empresa_id_logada,
                     )
 
                 atualizar_empresa(

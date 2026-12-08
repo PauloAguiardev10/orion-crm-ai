@@ -343,10 +343,8 @@ def render_sidebar():
             )
 
         except Exception:
-
-            st.markdown(
-                f"## {titulo_crm}"
-            )
+            # O título abaixo também identifica a empresa quando a logo não abre.
+            pass
 
         st.markdown(
             f"### {titulo_crm}"
