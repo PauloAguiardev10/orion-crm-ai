@@ -1546,28 +1546,6 @@ def render_empresas():
 
     st.markdown("### Notificações comerciais por WhatsApp")
 
-    notificacao_1, notificacao_2 = st.columns(2)
-
-    with notificacao_1:
-        responsavel_leads = st.text_input(
-            "Responsável pelas leads",
-            value=ficha_atendimento.get(
-                "responsavel_leads"
-            ) or "",
-            placeholder="Ex.: Luciano",
-            key=f"ficha_responsavel_{empresa_id}",
-        )
-
-    with notificacao_2:
-        email_notificacao = st.text_input(
-            "E-mail para notificações",
-            value=ficha_atendimento.get(
-                "email_notificacao"
-            ) or "",
-            placeholder="Opcional",
-            key=f"ficha_email_notificacao_{empresa_id}",
-        )
-
     notificacao = render_campos_notificacoes(ficha_atendimento, empresa_id, "ficha")
 
     st.info(
@@ -1595,8 +1573,6 @@ def render_empresas():
                 regiao_atendimento=regiao_atendimento.strip(),
                 informacoes_comerciais=informacoes_comerciais.strip(),
                 observacoes_atendimento=observacoes_atendimento.strip(),
-                responsavel_leads=responsavel_leads.strip(),
-                email_notificacao=email_notificacao.strip(),
                 nivel=nivel,
                 empresa_login_id=empresa_id_logada,
                 **notificacao,

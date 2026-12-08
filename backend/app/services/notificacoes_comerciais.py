@@ -16,11 +16,15 @@ def obter_configuracao(db, empresa_id):
 
 
 def obter_destinatario_notificacao(config, empresa_id):
-    if empresa_id == 1 and not (config and config.notificacao_destino_personalizado):
-        lid = (os.getenv("LUCIANO_WHATSAPP_LID") or "").strip()
-        if re.fullmatch(r"[1-9][0-9]{0,29}@lid", lid):
-            return lid
+    if config is not None and config.empresa_id != empresa_id:
+        return None
     valor = (config.whatsapp_notificacao or "").strip() if config else ""
+    if not valor:
+        if empresa_id == 1 and not (config and config.notificacao_destino_personalizado):
+            lid = (os.getenv("LUCIANO_WHATSAPP_LID") or "").strip()
+            if re.fullmatch(r"[1-9][0-9]{0,29}@lid", lid):
+                return lid
+        return None
     if re.fullmatch(r"[1-9][0-9]{0,29}@lid", valor):
         return valor
     if not re.fullmatch(r"[+0-9(). -]+(?:@c\.us)?", valor):

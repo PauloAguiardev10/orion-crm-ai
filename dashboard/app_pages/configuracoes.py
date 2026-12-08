@@ -68,7 +68,8 @@ def render_configuracoes():
 
     st.title("⚙️ Configurações Operacionais")
     empresa_login_id = st.session_state.get("empresa_login_id")
-    if st.session_state.get("nivel") == "admin_empresa" and empresa_id == empresa_login_id:
+    administradores = ("admin_empresa", "parceiro_admin", "orion_admin")
+    if st.session_state.get("nivel") in administradores and empresa_id == empresa_login_id:
         render_notificacoes_empresa(empresa_id, empresa_login_id)
 
     st.markdown(

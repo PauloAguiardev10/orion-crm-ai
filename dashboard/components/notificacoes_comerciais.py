@@ -10,6 +10,15 @@ MODOS = {"todas": "Todas as leads", "temperaturas": "Temperaturas selecionadas"}
 
 def render_campos_notificacoes(config, empresa_id, contexto):
     chave = f"{contexto}_notificacoes_{empresa_id}"
+    coluna_responsavel, coluna_email = st.columns(2)
+    responsavel = coluna_responsavel.text_input(
+        "Responsável pelas leads", value=config.get("responsavel_leads") or "",
+        key=f"{chave}_responsavel",
+    )
+    email = coluna_email.text_input(
+        "E-mail para notificações", value=config.get("email_notificacao") or "",
+        key=f"{chave}_email",
+    )
     whatsapp = st.text_input(
         "WhatsApp para notificações", value=config.get("whatsapp_notificacao") or "",
         placeholder="DDI + DDD + número", key=f"{chave}_destinatario",
@@ -44,7 +53,10 @@ def render_campos_notificacoes(config, empresa_id, contexto):
     else:
         st.caption("Os alertas opcionais de novas leads estão desativados.")
     st.caption("Os alertas obrigatórios de encaminhamento comercial e de pedido de atendimento humano permanecem ativos.")
-    return dict(whatsapp_notificacao=whatsapp, modo=modo, temperaturas=temperaturas)
+    return dict(
+        responsavel_leads=responsavel.strip(), email_notificacao=email.strip(),
+        whatsapp_notificacao=whatsapp, modo=modo, temperaturas=temperaturas,
+    )
 
 
 def render_notificacoes_empresa(empresa_id, empresa_login_id):

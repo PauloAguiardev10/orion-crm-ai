@@ -137,11 +137,20 @@ class NotificacoesComerciaisTest(unittest.TestCase):
         tentativa = self.db.query(Tentativa).join(Notificacao).filter(Notificacao.empresa_id == self.empresa).one()
         self.assertEqual((tentativa.http_status, tentativa.waha_id), (200, "wa-id"))
         with patch.dict(os.environ, {"LUCIANO_WHATSAPP_LID": "123@lid"}):
-            self.config.notificacao_destino_personalizado = False
-            self.assertEqual(obter_destinatario_notificacao(self.config, 1), "123@lid")
-            self.config.notificacao_destino_personalizado = True
-            self.assertEqual(obter_destinatario_notificacao(self.config, 1), "558500000003@c.us")
-            self.assertIsNone(obter_destinatario_notificacao(None, self.empresa))
+            forway = SimpleNamespace(empresa_id=1, whatsapp_notificacao="558500000003",
+                                     notificacao_destino_personalizado=False)
+            self.assertEqual(obter_destinatario_notificacao(forway, 1), "558500000003@c.us")
+            forway.whatsapp_notificacao = "inválido"
+            self.assertIsNone(obter_destinatario_notificacao(forway, 1))
+            forway.whatsapp_notificacao = None
+            self.assertEqual(obter_destinatario_notificacao(forway, 1), "123@lid")
+            forway.notificacao_destino_personalizado = True
+            self.assertIsNone(obter_destinatario_notificacao(forway, 1))
+            outra_empresa = SimpleNamespace(empresa_id=2, whatsapp_notificacao="558500000004",
+                                            notificacao_destino_personalizado=True)
+            self.assertIsNone(obter_destinatario_notificacao(outra_empresa, 1))
+            self.assertEqual(obter_destinatario_notificacao(outra_empresa, 2), "558500000004@c.us")
+            self.assertIsNone(obter_destinatario_notificacao(None, 2))
 
     def test_reativacao_cancela_opcional_pendente_da_configuracao_anterior(self):
         self.enfileirar(self.criar_lead())
@@ -201,12 +210,22 @@ class NotificacoesComerciaisTest(unittest.TestCase):
                 ficha._exigir_admin(cursor, self.empresa, "admin_empresa", self.empresa + 1)
             with self.assertRaises(PermissionError):
                 ficha._exigir_admin(cursor, self.empresa, "vendedor", self.empresa)
+            with self.assertRaises(PermissionError):
+                ficha._exigir_admin(cursor, self.empresa, "parceiro_admin", self.empresa + 1)
             ficha._exigir_admin(cursor, self.empresa, "admin_empresa", self.empresa)
-            ficha._gravar_notificacao(cursor, self.empresa, "558500000011", "temperaturas", ["fria", "quente"])
+            ficha._exigir_admin(cursor, self.empresa, "parceiro_admin", self.empresa)
+            with self.assertRaises(ValueError):
+                ficha._gravar_notificacao(cursor, self.empresa, "inválido", "todas", [])
+            ficha._gravar_notificacao(
+                cursor, self.empresa, "558500000011", "temperaturas", ["fria", "quente"],
+                responsavel_leads="Responsável teste", email_notificacao="alertas@example.invalid",
+            )
         self.db.refresh(self.config)
         self.assertEqual(self.config.notificacao_leads_temperaturas, ["fria", "quente"])
         self.assertTrue(self.config.notificacao_destino_personalizado)
         self.assertEqual(self.config.whatsapp_notificacao, "558500000011")
+        self.assertEqual(self.config.responsavel_leads, "Responsável teste")
+        self.assertEqual(self.config.email_notificacao, "alertas@example.invalid")
 
     def test_entrada_whatsapp_oi_duplicidade_e_encaminhamentos(self):
         from app.database import database

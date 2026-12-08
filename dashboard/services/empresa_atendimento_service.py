@@ -195,7 +195,8 @@ def _exigir_admin(cursor, empresa_id, nivel, empresa_login_id):
         raise PermissionError("Você não tem permissão para configurar esta empresa.")
 
 
-def _gravar_notificacao(cursor, empresa_id, whatsapp, modo, temperaturas):
+def _gravar_notificacao(cursor, empresa_id, whatsapp, modo, temperaturas, *,
+                        responsavel_leads=None, email_notificacao=None):
     whatsapp = (whatsapp or "").strip()
     if whatsapp:
         telefone = re.sub(r"\D", "", whatsapp.removesuffix("@c.us"))
@@ -219,9 +220,12 @@ def _gravar_notificacao(cursor, empresa_id, whatsapp, modo, temperaturas):
         """
         INSERT INTO empresa_atendimento_config (
             empresa_id, whatsapp_notificacao, notificacao_leads_modo, notificacao_leads_temperaturas,
-            notificacao_leads_ativada_em, notificacao_destino_personalizado
-        ) VALUES (%s,%s,%s,%s::json,CASE WHEN %s <> 'desativado' THEN now() END,%s::text IS NOT NULL)
+            notificacao_leads_ativada_em, notificacao_destino_personalizado,
+            responsavel_leads, email_notificacao
+        ) VALUES (%s,%s,%s,%s::json,CASE WHEN %s <> 'desativado' THEN now() END,%s::text IS NOT NULL,%s,%s)
         ON CONFLICT (empresa_id) DO UPDATE SET
+            responsavel_leads = COALESCE(EXCLUDED.responsavel_leads, empresa_atendimento_config.responsavel_leads),
+            email_notificacao = COALESCE(EXCLUDED.email_notificacao, empresa_atendimento_config.email_notificacao),
             notificacao_destino_personalizado =
                 empresa_atendimento_config.notificacao_destino_personalizado OR
                 NULLIF(btrim(empresa_atendimento_config.whatsapp_notificacao), '') IS DISTINCT FROM EXCLUDED.whatsapp_notificacao,
@@ -233,15 +237,20 @@ def _gravar_notificacao(cursor, empresa_id, whatsapp, modo, temperaturas):
             END,
             atualizado_em = CURRENT_TIMESTAMP
         """,
-        (empresa_id, whatsapp or None, modo, json.dumps(temperaturas), modo, whatsapp or None),
+        (empresa_id, whatsapp or None, modo, json.dumps(temperaturas), modo, whatsapp or None,
+         responsavel_leads, email_notificacao),
     )
 
 
-def salvar_notificacoes_empresa(empresa_id, nivel, empresa_login_id, *, whatsapp_notificacao, modo, temperaturas):
+def salvar_notificacoes_empresa(empresa_id, nivel, empresa_login_id, *, whatsapp_notificacao, modo, temperaturas,
+                                responsavel_leads=None, email_notificacao=None):
     conn = conectar()
     try:
         with conn, conn.cursor() as cursor:
             _exigir_admin(cursor, empresa_id, nivel, empresa_login_id)
-            _gravar_notificacao(cursor, empresa_id, whatsapp_notificacao, modo, temperaturas)
+            _gravar_notificacao(
+                cursor, empresa_id, whatsapp_notificacao, modo, temperaturas,
+                responsavel_leads=responsavel_leads, email_notificacao=email_notificacao,
+            )
     finally:
         conn.close()
