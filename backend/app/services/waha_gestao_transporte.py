@@ -6,6 +6,8 @@ import requests
 
 from app.services.waha_destino import PREFIXO, ConfiguracaoWahaInvalida, resolver_waha
 
+GOWS_STORAGE = dict.fromkeys(("messages", "chats", "groups", "labels", "contacts"), False)
+
 
 def extrair_numero_conta(dados):
     conta = dados.get("id") if isinstance(dados, dict) else None
@@ -22,8 +24,9 @@ class ErroGestaoWaha(Exception):
 
 
 class TransporteGestaoWaha:
-    def __init__(self, sessao=None):
+    def __init__(self, sessao=None, *, noweb_simplificado=False):
         self.sessao = sessao
+        self.noweb_simplificado = noweb_simplificado
 
     def _destino(self):
         try:
@@ -87,6 +90,15 @@ class TransporteGestaoWaha:
             metadata = config.get("metadata") if isinstance(config, dict) else None
             if not isinstance(metadata, dict) or metadata.get("orionSessao") != self.sessao:
                 raise ErroGestaoWaha("sessao_waha_divergente", 409)
+        if self.noweb_simplificado:
+            config = dados.get("config")
+            if self._destino().engine == "GOWS":
+                gows = config.get("gows") if isinstance(config, dict) else None
+                storage = gows.get("storage") if isinstance(gows, dict) else None
+                if not isinstance(storage, dict) or any(storage.get(chave) is not False for chave in GOWS_STORAGE):
+                    raise ErroGestaoWaha("perfil_gows_divergente", 409)
+            else:
+                self._validar_perfil_noweb(config)
         estados = {"STOPPED", "STARTING", "SCAN_QR_CODE", "WORKING", "FAILED",
                    "PASSKEY_REQUIRED", "PASSKEY_CONFIRMATION_REQUIRED"}
         estado = dados.get("status")
@@ -99,6 +111,13 @@ class TransporteGestaoWaha:
         return {"estado": estado if isinstance(estado, str) and estado in estados else "DESCONHECIDO",
                 "numero": extrair_numero_conta(eu)}
 
+    @staticmethod
+    def _validar_perfil_noweb(config):
+        noweb = config.get("noweb") if isinstance(config, dict) else None
+        store = noweb.get("store") if isinstance(noweb, dict) else None
+        if not isinstance(store, dict) or store.get("enabled") is not False or store.get("fullSync") is not False:
+            raise ErroGestaoWaha("perfil_noweb_divergente", 409)
+
     def criar(self, sessao):
         sessao = self._sessao_fisica(sessao)
         webhook = os.getenv("ORION_WAHA_WEBHOOK_URL", "").strip()
@@ -110,13 +129,26 @@ class TransporteGestaoWaha:
         url = urlsplit(webhook)
         if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment or not chave:
             raise ErroGestaoWaha("webhook_waha_nao_configurado")
+        perfil = {}
+        if self.noweb_simplificado:
+            if rota.engine not in {"NOWEB", "GOWS"}:
+                raise ErroGestaoWaha("motor_noweb_divergente", 409)
+            versao = self._requisitar("GET", "/api/version")
+            if not isinstance(versao, dict) or versao.get("engine") != rota.engine:
+                motivo = "motor_gows_divergente" if rota.engine == "GOWS" else "motor_noweb_divergente"
+                raise ErroGestaoWaha(motivo, 409)
+        if rota.engine == "GOWS" and self.noweb_simplificado:
+            perfil = {"gows": {"storage": GOWS_STORAGE.copy()}}
+        elif self.sessao and self.sessao.startswith(PREFIXO):
+            perfil = {"noweb": {"store": {"enabled": not self.noweb_simplificado, "fullSync": not self.noweb_simplificado}}}
         self._requisitar("POST", "/api/sessions", corpo={
             "name": sessao, "start": False,
             "config": {"metadata": {"orionSessao": self.sessao or sessao},
-                       **({"noweb": {"store": {"enabled": True, "fullSync": True}}}
-                          if self.sessao and self.sessao.startswith(PREFIXO) else {}),
+                       **perfil,
                        "webhooks": [{
                 "url": webhook, "hmac": {"key": chave},
+                **({"retries": {"policy": "linear", "delaySeconds": 2, "attempts": 4}}
+                   if self.noweb_simplificado else {}),
                 "events": ["message", "message.any", "message.reaction", "message.ack", "message.edited", "message.revoked",
                            *(["presence.update"] if os.getenv("ORION_WAHA_PRESENCA_ATIVA") == "1" else [])],
             }]},

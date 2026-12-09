@@ -1319,8 +1319,35 @@ async def webhook_waha_instancia(instancia: str, request: Request, payload: dict
         )
     ):
         raise HTTPException(401, "Assinatura WAHA invalida")
+    motor = getattr(rota, "engine", None)
+    if motor == "GOWS" and payload.get("event") in ("message", "message.any"):
+        from app.services.waha_identificadores import data_mensagem_waha
+
+        mensagem = payload.get("payload")
+        original = data_mensagem_waha(mensagem) if isinstance(mensagem, dict) else None
+
+        with SessionLocal() as db:
+            conexao = db.query(ConexaoCanal).filter_by(
+                sessao_waha=sessao,
+                canal="whatsapp",
+                provedor="waha",
+                gerenciada_crm=True,
+                noweb_simplificado=True,
+                sofia_institucional=False,
+                ativo=True,
+            ).one_or_none()
+
+            if conexao is None:
+                return {"status": "ignorado", "motivo": "conexao_gows_invalida"}
+
+            marco = conexao.waha_marco_gows_em or conexao.criado_em
+
+        if marco is None or original is None or original < marco.replace(microsecond=0):
+            return {"status": "ignorado", "motivo": "mensagem_fora_do_marco_gows"}
+
     resultado = await run_in_threadpool(
         processar_webhook_waha, {**payload, "session": sessao}, True,
+        **({"motor": "GOWS"} if motor == "GOWS" else {}),
     )
     logging.getLogger(__name__).info(
         "waha_resultado status=%s motivo=%s", resultado.get("status"), resultado.get("motivo"),

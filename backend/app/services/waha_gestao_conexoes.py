@@ -1,3 +1,5 @@
+import os
+
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -85,10 +87,15 @@ def cadastrar_conexao(db, identidade, dados):
         SELECT sessao_crm FROM waha_capacidade
         WHERE conexao_id IS NULL ORDER BY sessao_crm
     """)).scalars().all()
+    motor = os.getenv("ORION_WAHA_MOTOR_COMERCIAL", "NOWEB").strip().upper()
+    if motor not in {"NOWEB", "GOWS"}:
+        raise ErroGestaoWaha("capacidade_waha_indisponivel", 409)
     for candidata in vagas:
         try:
-            resolver_waha(candidata)
+            rota = resolver_waha(candidata)
         except ConfiguracaoWahaInvalida:
+            continue
+        if rota.engine != motor:
             continue
         sessao = db.execute(text("""
             SELECT sessao_crm FROM waha_capacidade
@@ -101,7 +108,7 @@ def cadastrar_conexao(db, identidade, dados):
         raise ErroGestaoWaha("capacidade_waha_indisponivel", 409)
     conexao = ConexaoCanal(
         empresa_id=empresa_id, canal="whatsapp", provedor="waha", ativo=True,
-        gerenciada_crm=True, operacao_suspensa=True,
+        gerenciada_crm=True, operacao_suspensa=True, noweb_simplificado=True,
         sessao_waha=sessao, **dados,
     )
     db.add(conexao)

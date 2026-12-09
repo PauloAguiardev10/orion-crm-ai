@@ -870,6 +870,7 @@ class ConexaoCanal(Base):
     nome_conexao = Column(String(100), nullable=True)
     gerenciada_crm = Column(Boolean, nullable=False, server_default="false")
     noweb_simplificado = Column(Boolean, nullable=False, server_default="false")
+    waha_marco_gows_em = Column(DateTime, nullable=True)
     pareamento_waha_pendente = Column(Boolean, nullable=False, server_default="false")
     sofia_institucional = Column(Boolean, nullable=False, server_default="false")
     sofia_ativa = Column(Boolean, nullable=False, server_default="true")

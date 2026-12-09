@@ -402,7 +402,7 @@ def consultar_estado_waha(
         if not conexao.sessao_waha:
             return {"estado": "NAO_PROVISIONADA", "numero": None}
         try:
-            resultado = TransporteGestaoWaha(conexao.sessao_waha).consultar(conexao.sessao_waha)
+            resultado = TransporteGestaoWaha(conexao.sessao_waha, noweb_simplificado=conexao.noweb_simplificado).consultar(conexao.sessao_waha)
         except ErroGestaoWaha as erro:
             if erro.status != 404:
                 raise
@@ -423,7 +423,7 @@ def conectar_sessao_waha(
     try:
         conexao = obter_conexao(db, identidade, conexao_id, bloquear=True)
         exigir_gerenciada(conexao)
-        transporte = TransporteGestaoWaha(conexao.sessao_waha)
+        transporte = TransporteGestaoWaha(conexao.sessao_waha, noweb_simplificado=conexao.noweb_simplificado)
         sessao = conexao.sessao_waha
         try:
             estado = transporte.consultar(sessao)["estado"]
@@ -460,7 +460,7 @@ def desconectar_sessao_waha(
     try:
         conexao = obter_conexao(db, identidade, conexao_id, bloquear=True)
         exigir_gerenciada(conexao)
-        transporte = TransporteGestaoWaha(conexao.sessao_waha)
+        transporte = TransporteGestaoWaha(conexao.sessao_waha, noweb_simplificado=conexao.noweb_simplificado)
         try:
             if transporte.consultar(conexao.sessao_waha)["estado"] != "STOPPED":
                 transporte.desconectar(conexao.sessao_waha)
@@ -485,7 +485,7 @@ def confirmar_pareamento_waha(
         exigir_gerenciada(conexao)
         if not conexao.pareamento_waha_pendente:
             return {"situacao": "sem_pareamento_pendente"}
-        estado = TransporteGestaoWaha(conexao.sessao_waha).consultar(conexao.sessao_waha)
+        estado = TransporteGestaoWaha(conexao.sessao_waha, noweb_simplificado=conexao.noweb_simplificado).consultar(conexao.sessao_waha)
         confirmar_numero_waha(db, conexao, estado)
         if not conexao.noweb_simplificado and os.getenv("ORION_WAHA_HISTORICO_ATIVO") == "1":
             from app.services.central_whatsapp_sync import agendar_sincronizacao
@@ -508,7 +508,7 @@ def reautenticar_sessao_waha(
         conexao = obter_conexao(db, identidade, conexao_id, bloquear=True)
         exigir_gerenciada(conexao)
         sessao = conexao.sessao_waha
-        transporte = TransporteGestaoWaha(sessao)
+        transporte = TransporteGestaoWaha(sessao, noweb_simplificado=conexao.noweb_simplificado)
         estado = transporte.consultar(sessao)["estado"]
         if estado not in ("STOPPED", "FAILED"):
             raise ErroGestaoWaha("sessao_precisa_estar_desconectada", 409)
@@ -538,7 +538,7 @@ def obter_qr_waha(
     try:
         conexao = obter_conexao(db, identidade, conexao_id, bloquear=True)
         exigir_gerenciada(conexao)
-        transporte = TransporteGestaoWaha(conexao.sessao_waha)
+        transporte = TransporteGestaoWaha(conexao.sessao_waha, noweb_simplificado=conexao.noweb_simplificado)
         if not conexao.pareamento_waha_pendente or transporte.consultar(conexao.sessao_waha)["estado"] != "SCAN_QR_CODE":
             raise ErroGestaoWaha("qr_nao_disponivel", 409)
         return Response(transporte.qr(conexao.sessao_waha), media_type="image/png", headers={

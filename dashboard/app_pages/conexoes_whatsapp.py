@@ -13,6 +13,8 @@ ERROS = {
     "limite_plano_atingido": "O limite de conexões deste plano foi atingido.",
     "capacidade_waha_indisponivel": "Nenhuma sessão WhatsApp provisionada está disponível.",
     "limite_sessoes_provedor": "A instalação da WAHA recusou outra sessão.",
+    "motor_gows_divergente": "A vaga selecionada não está vinculada a uma instância GOWS.",
+    "perfil_gows_divergente": "A sessão GOWS está com armazenamento habilitado ou com configuração incompleta.",
     "gestao_waha_desativada": "Gestão da WAHA desativada neste ambiente.",
     "conexao_legada_protegida": "A conexão legada está protegida contra alterações pelo CRM.",
     "vinculo_com_conversas_existentes": "A conexão já tem histórico e seu vínculo está protegido.",
