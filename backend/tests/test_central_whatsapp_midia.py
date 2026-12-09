@@ -125,3 +125,45 @@ class MidiaWhatsAppTest(unittest.TestCase):
                     self.assertTrue(post.call_args.args[0].endswith("/api/" + rota))
                     self.assertEqual(post.call_args.kwargs["json"]["session"], "sessao-teste")
                     self.assertFalse(post.call_args.kwargs["allow_redirects"])
+
+
+    def test_conversao_de_voz_exclusiva_do_gows(self):
+        formatos = (
+            ("audio/ogg", "voz.ogg", b"OggS" + bytes(24) + b"OpusHead"),
+            ("image/jpeg", "foto.jpg", b"\xff\xd8\xff"),
+            ("video/mp4", "video.mp4", bytes(4) + b"ftyp"),
+            ("application/pdf", "arquivo.pdf", b"%PDF-1.7"),
+        )
+
+        with (
+            patch("app.services.central_whatsapp_midia.resolver_waha") as resolver,
+            patch("app.services.central_whatsapp_midia.requests.post") as post,
+        ):
+            post.return_value = Mock(status_code=201)
+            post.return_value.json.return_value = {
+                "id": "true_123@c.us_TESTE"
+            }
+
+            for engine in ("GOWS", "WEBJS", "NOWEB", None):
+                resolver.return_value = Mock(
+                    engine=engine,
+                    origem="http://waha.invalido",
+                    sessao="default",
+                    chave_api="ficticia",
+                    headers={"X-Api-Key": "ficticia"},
+                )
+
+                for mime, nome, dados in formatos:
+                    with self.subTest(engine=engine, mime=mime):
+                        resultado = enviar_midia_waha(
+                            "sessao-teste", "123@c.us", "",
+                            nome=nome, mime=mime, dados=dados,
+                        )
+
+                        self.assertTrue(resultado[0])
+                        corpo = post.call_args.kwargs["json"]
+
+                        if engine == "GOWS" and mime == "audio/ogg":
+                            self.assertIs(corpo.get("convert"), True)
+                        else:
+                            self.assertNotIn("convert", corpo)

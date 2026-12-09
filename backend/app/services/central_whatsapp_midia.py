@@ -161,6 +161,8 @@ def enviar_midia_waha(sessao, chat_id, legenda, *, nome, mime, dados, id_previo=
             "filename": nome, "data": base64.b64encode(dados).decode("ascii"),
         },
     }
+    if tipo == "audio" and (rota.engine or "").upper() == "GOWS":
+        corpo["convert"] = True
     if legenda and tipo not in ("audio", "figurinha"):
         corpo["caption"] = legenda
     if id_previo:
