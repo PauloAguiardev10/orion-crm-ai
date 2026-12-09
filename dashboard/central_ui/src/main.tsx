@@ -71,6 +71,11 @@ function FotoContato({auth,conexao,contato}:{auth:Auth;conexao:number;contato:Co
 
 function Central({auth}:{auth:Auth}) {
   const escopo=`orion.central.${auth.usuario}.${auth.empresa ?? "propria"}`;
+  const [escopoConexao,setEscopoConexao]=useState<number|null>(null);
+  const [visaoGeral,setVisaoGeral]=useState(false);
+  const [conexoesVisiveis,setConexoesVisiveis]=useState<{
+    id:number; nome:string; telefone?:string; sofia_institucional:boolean;
+  }[]>([]);
   const [selecionada,selecionar]=useState<number|null>(()=>Number(sessionStorage.getItem(escopo+".chat"))||null);
   const [fixadas,setFixadas]=useState<number[]>(()=>{
     try {
@@ -136,13 +141,40 @@ function Central({auth}:{auth:Auth}) {
   const gravador=useRef<MediaRecorder|null>(null);
   const trilhas=useRef<MediaStream|null>(null);
   const posicao=useRef<{chat:number|null;top:number;fundo:boolean}>({chat:null,top:0,fundo:true});
-  const chat=lista.find(c=>c.id===selecionada);
+  const listaEscopada=escopoConexao===0?lista:lista.filter(c=>c.conexao_canal_id===escopoConexao);
+  const chat=listaEscopada.find(c=>c.id===selecionada);
+  const chatId=chat?.id;
+  const rotuloConexao=(id?:number)=>{
+    if(!id)return "";
+    const item=conexoesVisiveis.find(c=>c.id===id);
+    return [item?.nome||`WhatsApp #${id}`, item?.telefone&&formatarTelefone(item.telefone)].filter(Boolean).join(" · ");
+  };
+  const bloqueioCompositor=chat && (chat.sofia_institucional
+    ? "Conversa institucional da Sofia. Envio manual indisponível."
+    : chat.operacao_suspensa ? "Esta conexão está com a operação suspensa."
+    : chat.status_atendimento==="finalizado" ? "Este atendimento está encerrado."
+    : !chat.pode_assumir ? "Seu usuário não pode assumir ou enviar mensagens nesta conversa."
+    : "");
   const rascunho=selecionada ? rascunhos[selecionada]||"" : "";
   const mensagensVisiveis=[...new Map([...anteriores,...mensagens].map(m=>[m.id,m])).values()]
     .sort((a,b)=>(a.criado_em||"").localeCompare(b.criado_em||"")||a.id-b.id);
 
   useEffect(()=>{
     const ctrl=new AbortController();
+    void json<{visao_geral:boolean; conexoes:{
+      id:number; nome:string; telefone?:string; sofia_institucional:boolean;
+    }[]}>(auth,"/conexoes-visiveis",{signal:ctrl.signal}).then(v=>{
+      if(ctrl.signal.aborted)return;
+      setVisaoGeral(v.visao_geral);
+      setConexoesVisiveis(v.conexoes);
+      const salva=sessionStorage.getItem(escopo+".conexao");
+      const id=Number(salva);
+      if(v.conexoes.some(c=>c.id===id)||(salva==="0"&&v.visao_geral)){
+        setEscopoConexao(id);
+      }else if(v.conexoes.length||v.visao_geral){
+        setEscopoConexao(v.visao_geral?0:v.conexoes[0].id);
+      }
+    }).catch(e=>{if(!ctrl.signal.aborted)setErro(String(e));});
     void json<{timezone:string}>(auth,"/contexto-ui",{signal:ctrl.signal}).then(v=>{
       if(ctrl.signal.aborted)return;
       new Intl.DateTimeFormat("pt-BR",{timeZone:v.timezone});
@@ -151,23 +183,25 @@ function Central({auth}:{auth:Auth}) {
     void json<{acoes_mensagem:boolean;arquivo:boolean;presenca:boolean;envio:boolean;historico:boolean;historico_progressivo?:boolean}>(auth,"/capacidades",{signal:ctrl.signal})
       .then(v=>{if(!ctrl.signal.aborted){setAcoesHabilitadas(v.acoes_mensagem);setArquivoHabilitado(v.arquivo);setPresencaHabilitada(v.presenca);setEnvioHabilitado(v.envio);setImportacaoHabilitada(v.historico);setHistoricoProgressivo(v.historico_progressivo===true);}}).catch(()=>undefined);
     return ()=>ctrl.abort();
-  },[auth]);
+  },[auth,escopo]);
   useEffect(()=>{
-    if(!presencaHabilitada||!selecionada) return;
+    if(!presencaHabilitada||!chatId) return;
     const ctrl=new AbortController();
-    void json(auth,"/conversas/"+selecionada+"/presenca",{method:"POST",signal:ctrl.signal}).catch(()=>undefined);
+    void json(auth,"/conversas/"+chatId+"/presenca",{method:"POST",signal:ctrl.signal}).catch(()=>undefined);
     return ()=>ctrl.abort();
-  },[auth,presencaHabilitada,selecionada]);
+  },[auth,presencaHabilitada,chatId]);
   useEffect(()=>{try{localStorage.setItem(escopo+".fixadas",JSON.stringify(fixadas));}catch{/* armazenamento bloqueado */}},[escopo,fixadas]);
   useEffect(()=>{sessionStorage.setItem(escopo+".rascunhos",JSON.stringify(rascunhos));},[escopo,rascunhos]);
   useEffect(()=>()=>{trilhas.current?.getTracks().forEach(t=>t.stop());},[]);
   useEffect(()=>{
+    if(escopoConexao===null)return;
     const abortar=new AbortController();
     let ativo=true, espera=600, timer:number|undefined, expirou=false;
     const acompanhar=async()=>{
       while(ativo&&!expirou){
         try {
           const parametros=new URLSearchParams();
+          if(escopoConexao) parametros.set("conexao_id",String(escopoConexao));
           if(selecionada) parametros.set("conversa_id",String(selecionada));
           if(primeiraPaginada&&ultimaPaginada){
             parametros.set("primeira_id",String(primeiraPaginada));
@@ -210,7 +244,7 @@ function Central({auth}:{auth:Auth}) {
     };
     void acompanhar();
     return ()=>{ativo=false;abortar.abort();clearTimeout(timer);};
-  },[auth,selecionada,primeiraPaginada,ultimaPaginada]);
+  },[auth,escopoConexao,selecionada,primeiraPaginada,ultimaPaginada]);
   useLayoutEffect(()=>{
     const el=historico.current;
     if(!el||!selecionada||!mensagensVisiveis.length) return;
@@ -225,31 +259,31 @@ function Central({auth}:{auth:Auth}) {
     } else el.scrollTop=posicao.current.fundo ? el.scrollHeight : posicao.current.top;
   },[mensagens,anteriores,selecionada,escopo,chat?.id]);
   useEffect(()=>{
-    if(!selecionada) return;
+    if(!chatId) return;
     const ultima=mensagens.filter(m=>!m.from_me&&["cliente","historico_recuperado"].includes(m.remetente||"")).reduce((max,m)=>Math.max(max,m.id),0);
-    if(ultima && ultima>(chat?.ultima_lida_id||0)) void json(auth,`/conversas/${selecionada}/leitura`,post({mensagem_id:ultima})).catch(()=>undefined);
-  },[auth,selecionada,mensagens,chat?.ultima_lida_id]);
+    if(ultima && ultima>(chat?.ultima_lida_id||0)) void json(auth,`/conversas/${chatId}/leitura`,post({mensagem_id:ultima})).catch(()=>undefined);
+  },[auth,chatId,mensagens,chat?.ultima_lida_id]);
   useEffect(()=>{
-    if(!painel||!selecionada) return;
+    if(!painel||!chatId) return;
     const abortar=new AbortController();
     setDetalhes({});setAtendentes([]);setDestino(0);
     void json<Conexao[]>(auth,"/atendentes",{signal:abortar.signal}).then(v=>{if(!abortar.signal.aborted)setAtendentes(v);}).catch(()=>undefined);
-    void json<Detalhes>(auth,`/conversas/${selecionada}/detalhes`,{signal:abortar.signal}).then(v=>{if(!abortar.signal.aborted)setDetalhes(v);}).catch(()=>undefined);
+    void json<Detalhes>(auth,`/conversas/${chatId}/detalhes`,{signal:abortar.signal}).then(v=>{if(!abortar.signal.aborted)setDetalhes(v);}).catch(()=>undefined);
     return ()=>abortar.abort();
-  },[auth,painel,selecionada]);
+  },[auth,painel,chatId]);
   useEffect(()=>{
     setFoto("");
-    if(!selecionada)return;
+    if(!chatId)return;
     const abortar=new AbortController(); let url="";
-    void request(auth,`/conversas/${selecionada}/foto`,{signal:abortar.signal}).then(r=>r.blob()).then(b=>{if(!abortar.signal.aborted){url=URL.createObjectURL(b);setFoto(url);}}).catch(()=>undefined);
+    void request(auth,`/conversas/${chatId}/foto`,{signal:abortar.signal}).then(r=>r.blob()).then(b=>{if(!abortar.signal.aborted){url=URL.createObjectURL(b);setFoto(url);}}).catch(()=>undefined);
     return ()=>{abortar.abort();if(url)URL.revokeObjectURL(url);};
-  },[auth,selecionada]);
+  },[auth,chatId]);
 
   useEffect(()=>{
-    const cursor={id:selecionada,proxima:0 as number|null,ate:Math.floor(Date.now()/1000),ocupado:false,localEsgotado:false};
+    const cursor={id:chatId??null,proxima:0 as number|null,ate:Math.floor(Date.now()/1000),ocupado:false,localEsgotado:false};
     cursorHistorico.current=cursor;
     ancora.current=null;
-    if(!historicoProgressivo||!selecionada)return;
+    if(!historicoProgressivo||!chatId)return;
     const ctrl=new AbortController();
     let timer:number|undefined;
     let espera=1500;
@@ -257,7 +291,7 @@ function Central({auth}:{auth:Auth}) {
       if(ctrl.signal.aborted||cursor.proxima!==0||cursor.ocupado)return;
       cursor.ocupado=true;
       try {
-        const pagina=await json<{proxima:number|null}>(auth,"/conversas/"+selecionada+"/historico-noweb?ate="+cursor.ate,
+        const pagina=await json<{proxima:number|null}>(auth,"/conversas/"+chatId+"/historico-noweb?ate="+cursor.ate,
           {method:"POST",signal:ctrl.signal});
         cursor.proxima=pagina.proxima;
       } catch(erro) {
@@ -275,7 +309,7 @@ function Central({auth}:{auth:Auth}) {
     }
     void importar();
     return ()=>{ctrl.abort();window.clearTimeout(timer);};
-  },[auth,selecionada,historicoProgressivo]);
+  },[auth,chatId,historicoProgressivo]);
 
   async function carregarAnteriores(){
     const cursor=cursorHistorico.current;
@@ -311,6 +345,16 @@ function Central({auth}:{auth:Auth}) {
     if(id) sessionStorage.setItem(escopo+".chat",String(id));
     else sessionStorage.removeItem(escopo+".chat");
   }
+  function trocarEscopoConexao(id:number){
+    if(enviando||gravando||id===escopoConexao)return;
+    if(id===0?!visaoGeral:!conexoesVisiveis.some(c=>c.id===id))return;
+    abrir(null);
+    setLista([]);
+    setNova(false);
+    limparConsultaContatos();
+    setEscopoConexao(id);
+    sessionStorage.setItem(escopo+".conexao",String(id));
+  }
   async function contatosPagina(inicio:number){
     if(!conexao) return;
     consultaContatos.current?.abort();
@@ -340,7 +384,11 @@ function Central({auth}:{auth:Auth}) {
     setPagina(0);
   }
   async function iniciar(){
-    try {const r=await json<{id:number}>(auth,"/conversas/iniciar",post({conexao_id:conexao,telefone}));abrir(r.id);setNova(false);}
+    try {
+      const r=await json<{id:number}>(auth,"/conversas/iniciar",post({conexao_id:conexao,telefone}));
+      if(escopoConexao&&conexao!==escopoConexao)trocarEscopoConexao(conexao);
+      abrir(r.id);setNova(false);
+    }
     catch(e){setErro(String(e));}
   }
   async function gravar(){
@@ -408,8 +456,19 @@ function Central({auth}:{auth:Auth}) {
     <aside className="lista">
       <header><div><h1>Conversas</h1><span className={"conexao-status "+(online?"online":"offline")}>{online?"Ao vivo":"Reconectando"}</span></div><button onClick={async()=>{
         setNova(v=>!v);
-        if(!nova) try{setConexoes(await json(auth,"/conversas/iniciar"));}catch(e){setErro(String(e));}
+        if(!nova) try{
+          const permitidas=await json<Conexao[]>(auth,"/conversas/iniciar");
+          setConexoes(permitidas);
+          setConexao(permitidas.some(c=>c.id===escopoConexao)?Number(escopoConexao):0);
+          limparConsultaContatos();
+        }catch(e){setErro(String(e));}
       }}><Icone nome="nova"/> Nova conversa</button></header>
+      <select aria-label="Filtrar por conexão" value={escopoConexao??""}
+        disabled={escopoConexao===null||enviando||gravando} onChange={e=>trocarEscopoConexao(Number(e.target.value))}>
+        {escopoConexao===null&&<option value="">Conexões indisponíveis ou carregando…</option>}
+        {visaoGeral&&<option value={0}>Visão geral · todas as conexões</option>}
+        {conexoesVisiveis.map(c=><option key={c.id} value={c.id}>{rotuloConexao(c.id)}</option>)}
+      </select>
       <input aria-label="Pesquisar conversas" placeholder="Pesquisar nome ou telefone" value={busca} onChange={e=>setBusca(e.target.value)}/>
       <div className="categorias" aria-label="Categorias de conversas">
         {[["tudo","Tudo"],["nao-lidas","Não lidas"],["favoritas","Favoritas"],["grupos","Grupos"]].map(([id,rotulo])=>
@@ -420,6 +479,7 @@ function Central({auth}:{auth:Auth}) {
       </select>
       {arquivoHabilitado&&<button aria-pressed={verArquivo} onClick={()=>setVerArquivo(v=>!v)}>{verArquivo?"Mostrar ativas":"Mostrar arquivadas"}</button>}
       {nova&&<section className="nova">
+        {!conexoes.length&&<small>Nenhuma conexão autorizada para iniciar um atendimento.</small>}
         <select aria-label="Conexão" value={conexao} onChange={e=>{limparConsultaContatos();setTelefone("");setConexao(Number(e.target.value));}}><option value="0">Escolher conexão</option>{conexoes.map(c=><option key={c.id} value={c.id}>{c.nome}</option>)}</select>
         <input aria-label="Telefone com DDI" placeholder="+55…" value={telefone} onChange={e=>setTelefone(e.target.value)}/>
         <div className="acoes"><button disabled={!conexao||!telefone} onClick={iniciar}>Abrir atendimento</button><button disabled={!conexao||pagina===null||buscandoContatos} onClick={()=>void contatosPagina(pagina||0)}>{pagina?"Carregar mais":"Consultar contatos"}</button></div>
@@ -431,7 +491,7 @@ function Central({auth}:{auth:Auth}) {
         </div>)}
       </section>}
       <div className="linhas">
-      {[...lista].sort((a,b)=>Number(fixadas.includes(b.id))-Number(fixadas.includes(a.id))
+      {[...listaEscopada].sort((a,b)=>Number(fixadas.includes(b.id))-Number(fixadas.includes(a.id))
         ||(dataServidor(b.ultima_mensagem_em)?.getTime()||0)-(dataServidor(a.ultima_mensagem_em)?.getTime()||0)
         ||(b.ultima_mensagem_id||0)-(a.ultima_mensagem_id||0)||b.id-a.id).filter(c=>(categoria==="tudo"
         ||categoria==="nao-lidas"&&(c.ultima_recebida_id||0)>(c.ultima_lida_id||0)
@@ -439,7 +499,7 @@ function Central({auth}:{auth:Auth}) {
         ||categoria==="grupos"&&c.identificador.endsWith("@g.us"))
         &&(!arquivoHabilitado||Boolean(c.central_arquivada)===verArquivo)&&(!filtro||c.status_atendimento===filtro)&&`${nome(c)} ${telefoneConversa(c)}`.toLowerCase().includes(busca.toLowerCase())).map(c=>
         <button className={`linha ${selecionada===c.id?"selecionada":""}`} key={c.id} onClick={()=>abrir(c.id)}>
-          <span className="avatar">{nome(c).slice(0,2).toUpperCase()}</span><span className="resumo"><strong>{fixadas.includes(c.id)&&<span className="pin" title="Fixada neste navegador"><Icone nome="pino"/></span>}{nome(c)}</strong><small>{c.ultima_mensagem||tipoPrevia[c.ultimo_tipo||""]||"Conversa WhatsApp"}</small></span>
+          <span className="avatar">{nome(c).slice(0,2).toUpperCase()}</span><span className="resumo"><strong>{fixadas.includes(c.id)&&<span className="pin" title="Fixada neste navegador"><Icone nome="pino"/></span>}{nome(c)}</strong>{escopoConexao===0&&<small>{rotuloConexao(c.conexao_canal_id)}</small>}<small>{c.ultima_mensagem||tipoPrevia[c.ultimo_tipo||""]||"Conversa WhatsApp"}</small></span>
           <span className="linha-meta">{hora(c.ultima_mensagem_em)}{(c.ultima_recebida_id||0)>(c.ultima_lida_id||0)&&<b aria-label="Mensagens não lidas">{c.nao_lidas||"●"}</b>}</span>
         </button>)}
       </div>
@@ -447,7 +507,7 @@ function Central({auth}:{auth:Auth}) {
     <section className="chat">
       {erro&&<div className="alerta" role="status">{erro}<button aria-label="Dispensar aviso" onClick={()=>setErro("")}>×</button></div>}
       {!chat?<div className="vazio"><p>Selecione uma conversa para começar.</p></div>:<>
-        <header><button className="voltar" onClick={()=>abrir(null)}>Voltar</button><div className="cabecalho-contato">{foto?<img className="avatar" alt="" src={foto}/>:<span className="avatar">{nome(chat).slice(0,2).toUpperCase()}</span>}<div><strong>{nome(chat)}</strong><small>{chat.digitando?"Digitando…":formatarTelefone(telefoneConversa(chat))||chat.responsavel_nome||""}</small></div></div><button className="fixar-chat" aria-label={fixadas.includes(chat.id)?"Desafixar neste navegador":"Fixar neste navegador"} title="Preferência interna deste navegador" aria-pressed={fixadas.includes(chat.id)} onClick={()=>setFixadas(a=>a.includes(chat.id)?a.filter(id=>id!==chat.id):[...a,chat.id])}><Icone nome="pino"/></button><button aria-expanded={painel} onClick={()=>setPainel(p=>!p)}>Informações</button></header>
+        <header><button className="voltar" onClick={()=>abrir(null)}>Voltar</button><div className="cabecalho-contato">{foto?<img className="avatar" alt="" src={foto}/>:<span className="avatar">{nome(chat).slice(0,2).toUpperCase()}</span>}<div><strong>{nome(chat)}</strong><small>{chat.digitando?"Digitando…":formatarTelefone(telefoneConversa(chat))||chat.responsavel_nome||""}</small><small title={rotuloConexao(chat.conexao_canal_id)}>{rotuloConexao(chat.conexao_canal_id)}</small></div></div><button className="fixar-chat" aria-label={fixadas.includes(chat.id)?"Desafixar neste navegador":"Fixar neste navegador"} title="Preferência interna deste navegador" aria-pressed={fixadas.includes(chat.id)} onClick={()=>setFixadas(a=>a.includes(chat.id)?a.filter(id=>id!==chat.id):[...a,chat.id])}><Icone nome="pino"/></button><button aria-expanded={painel} onClick={()=>setPainel(p=>!p)}>Informações</button></header>
         <div className="historico" ref={historico} onScroll={e=>{
           const el=e.currentTarget;posicao.current={chat:chat.id,top:el.scrollTop,fundo:el.scrollHeight-el.scrollTop-el.clientHeight<35};
           sessionStorage.setItem(`${escopo}.scroll.${chat.id}`,String(el.scrollTop));
@@ -489,7 +549,8 @@ function Central({auth}:{auth:Auth}) {
           <button disabled={!encaminharDestino||enviando} onClick={()=>void encaminharMensagem()}>Confirmar encaminhamento</button>
           <button onClick={()=>setEncaminhar(null)}>Cancelar</button>
         </div>}
-        {chat.pode_assumir&&!chat.sofia_institucional&&!chat.operacao_suspensa&&chat.status_atendimento!=="finalizado"&&<form className="compositor" onSubmit={e=>{e.preventDefault();void enviar();}}>
+        {bloqueioCompositor&&<div className="compositor indisponivel" role="status">{bloqueioCompositor}</div>}
+        {!bloqueioCompositor&&<form className="compositor" onSubmit={e=>{e.preventDefault();void enviar();}}>
           {emoji&&<div className="emojis" aria-label="Selecionar emoji">{emojis.map(item=><button type="button" key={item} onClick={()=>{
             const inicio=entrada.current?.selectionStart??rascunho.length,fim=entrada.current?.selectionEnd??inicio;
             setRascunhos(a=>({...a,[chat.id]:rascunho.slice(0,inicio)+item+rascunho.slice(fim)}));

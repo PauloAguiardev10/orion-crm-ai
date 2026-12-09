@@ -117,6 +117,10 @@ html,body,#root{height:100%;overflow:hidden}
 .compositor,.chat>header,.lista>header{flex:none}
 .historico{flex:1 1 0;min-height:0;padding:8px clamp(8px,3vw,38px)}
 .compositor textarea{min-width:0;max-height:min(135px,24dvh)}
+.compositor.indisponivel{padding:10px 12px;color:#aebed6}
+.lista>select{flex:none;max-width:calc(100% - 20px)}
+.linhas{min-height:0}
+.chat>header .cabecalho-contato small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .compositor .emojis,.compositor .arquivo{max-height:16dvh;overflow:auto;overflow-wrap:anywhere}
 .historico article{position:relative;padding:5px 10px}
 .acoes-mensagem{float:right;margin-left:8px}

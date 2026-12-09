@@ -733,7 +733,8 @@ def render_conversas(leads):
   padding: 0 .6rem 0 !important; max-width:none; box-sizing:border-box;
 }
 .st-key-orion_central_area iframe {
-  display:block; width:100%; height:var(--orion-central-altura, calc(100dvh - 6rem)) !important;
+  display:block; width:100%; height:var(--orion-central-altura, calc(100vh - 6rem)) !important;
+  min-height:0;
   border:0;
 }
 @media(max-width:720px) {
@@ -757,7 +758,8 @@ def render_conversas(leads):
       const fimJanela = visivel ? visivel.offsetTop + visivel.height : window.innerHeight;
       const fimPainel = principal.getBoundingClientRect().bottom;
       const altura = Math.max(0, Math.floor(Math.min(fimJanela, fimPainel) - iframe.getBoundingClientRect().top));
-      iframe.style.setProperty("--orion-central-altura", altura + "px");
+      if (altura > 0) iframe.style.setProperty("--orion-central-altura", altura + "px");
+      else iframe.style.removeProperty("--orion-central-altura");
     });
   }
   const alteracoes = new MutationObserver(ajustar);

@@ -13,7 +13,9 @@ def estilizar_icones_menu(menu):
     regras = [f"""
         {opcao_menu} div:has(+ [data-testid="stMarkdownContainer"]) {{display:none}}
         {opcao_menu}:has(input:focus-visible) {{outline:2px solid #67e8f9; outline-offset:2px}}
-        {opcao_menu} p {{display:flex; align-items:center; gap:.6rem}}
+        {opcao_menu} {{display:flex; width:100%; min-width:0; box-sizing:border-box}}
+        {opcao_menu} [data-testid="stMarkdownContainer"] {{flex:1 1 auto; min-width:0}}
+        {opcao_menu} p {{display:flex; align-items:center; min-width:0; gap:.6rem; white-space:nowrap}}
         {opcao_menu} p::before {{
             content:""; display:inline-block; flex:0 0 20px; height:20px;
             background-color:#22d3ee; mask-size:contain; mask-repeat:no-repeat;

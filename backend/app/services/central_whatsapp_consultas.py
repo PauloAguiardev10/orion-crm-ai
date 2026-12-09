@@ -103,11 +103,11 @@ def listar_conversas(
             ORDER BY m.criado_em DESC NULLS LAST, m.id DESC LIMIT 1
         ) ultima ON TRUE
         {PERMISSAO_CONVERSA}
+        AND (CAST(:conexao_id AS integer) IS NULL OR c.conexao_canal_id = :conexao_id)
         AND ({"c.id = :fixar_conversa_id OR" if fixar_conversa_id is not None else ""} (
-            (:conexao_id IS NULL OR c.conexao_canal_id = :conexao_id)
-            AND (:responsavel_id IS NULL OR COALESCE(c.especialista_id, 0) = :responsavel_id)
-            AND (:status IS NULL OR c.status_atendimento = :status)
-            AND (:busca IS NULL OR strpos(lower(COALESCE(NULLIF(btrim(cliente_central.nome), ''), c.nome, '')), :busca) > 0
+            (CAST(:responsavel_id AS integer) IS NULL OR COALESCE(c.especialista_id, 0) = :responsavel_id)
+            AND (CAST(:status AS text) IS NULL OR c.status_atendimento = :status)
+            AND (CAST(:busca AS text) IS NULL OR strpos(lower(COALESCE(NULLIF(btrim(cliente_central.nome), ''), c.nome, '')), :busca) > 0
                 OR strpos(lower(c.identificador), :busca) > 0
                 OR strpos(lower(COALESCE(ultima.texto, '')), :busca) > 0)
         ))
@@ -210,6 +210,34 @@ def listar_filtros_conversas(db, *, identidade, incluir_fila):
     """)
     return [dict(linha) for linha in db.execute(
         consulta, _parametros(identidade, 1, 0, incluir_fila),
+    ).mappings()]
+
+
+def listar_conexoes_visiveis(db, *, identidade):
+    consulta = text(f"""
+        WITH visiveis AS (
+            SELECT DISTINCT c.conexao_canal_id
+            {ESCOPO_CONVERSA}
+        )
+        SELECT con.id, COALESCE(NULLIF(con.nome_conexao, ''), 'WhatsApp #' || con.id) AS nome,
+               con.sofia_institucional, numero.numero_e164 AS telefone
+        FROM conexoes_canais con
+        LEFT JOIN waha_numeros_verificados numero ON numero.conexao_id = con.id
+        WHERE con.empresa_id = :empresa_id AND con.ativo IS TRUE
+          AND lower(con.canal) = 'whatsapp' AND lower(con.provedor) = 'waha'
+          AND (
+            con.id IN (SELECT conexao_canal_id FROM visiveis)
+            OR (:administrador AND (:empresa_propria OR con.especialista_id IS NULL))
+            OR (:empresa_propria AND NOT con.sofia_institucional AND EXISTS (
+                SELECT 1 FROM especialistas e
+                WHERE e.empresa_id = con.empresa_id AND e.usuario_id = :usuario_id
+                  AND (con.especialista_id IS NULL OR con.especialista_id = e.id)
+            ))
+          )
+        ORDER BY con.id
+    """)
+    return [dict(linha) for linha in db.execute(
+        consulta, _parametros(identidade, 1, 0),
     ).mappings()]
 
 

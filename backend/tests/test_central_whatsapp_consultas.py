@@ -329,6 +329,20 @@ class CentralWhatsAppConsultasTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in encontrados.json()], [self.atribuida])
         self.assertEqual(self.consultar("conversas", self.colega, fixar_conversa_id=self.atribuida).json(), [])
 
+    def test_conexao_filtra_conversa_fixada_e_limita_catalogo_por_usuario(self):
+        resposta = self.consultar(
+            "conversas", self.vendedor, conexao_id=self.compartilhada, fixar_conversa_id=self.direta,
+        )
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual([item["id"] for item in resposta.json()], [self.atribuida])
+        pessoal = self.consultar("conexoes-visiveis", self.vendedor).json()
+        colega = self.consultar("conexoes-visiveis", self.colega).json()
+        admin = self.consultar("conexoes-visiveis", self.admin).json()
+        self.assertFalse(pessoal["visao_geral"])
+        self.assertIn(self.privada, {item["id"] for item in pessoal["conexoes"]})
+        self.assertNotIn(self.privada, {item["id"] for item in colega["conexoes"]})
+        self.assertTrue(admin["visao_geral"])
+
     def test_leitura_persiste_por_usuario_e_valida_mensagem(self):
         conversa_id = self.atribuida
         ids = [

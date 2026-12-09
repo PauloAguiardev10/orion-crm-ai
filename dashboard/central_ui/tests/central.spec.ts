@@ -1,5 +1,22 @@
 ﻿import {test,expect} from "@playwright/test";
 
+test("separa conexões no fluxo ao vivo e restaura a seleção após recarregar",async({page})=>{
+  await page.goto("/");
+  const central=page.frameLocator("iframe");
+  const filtro=central.getByRole("combobox",{name:"Filtrar por conexão"});
+  await central.getByRole("button",{name:/Ana Martins/}).click();
+  const stream=page.waitForRequest(r=>r.url().includes("/eventos?")&&new URL(r.url()).searchParams.get("conexao_id")==="6");
+  await filtro.selectOption("6");
+  await stream;
+  await expect(central.getByRole("button",{name:/Bruno Lima/})).toBeVisible();
+  await expect(central.getByRole("button",{name:/Ana Martins/})).toHaveCount(0);
+  await expect(central.getByRole("textbox",{name:"Mensagem",exact:true})).toHaveCount(0);
+  await page.reload();
+  await expect(filtro).toHaveValue("6");
+  await expect(central.getByRole("button",{name:/Bruno Lima/})).toBeVisible();
+  await expect(central.getByRole("button",{name:/Ana Martins/})).toHaveCount(0);
+});
+
 test("retoma o histórico NOWEB após falha transitória sem trocar o cursor",async({page})=>{
   await page.route("**/api/central-whatsapp/capacidades*",route=>
     route.fulfill({json:{envio:true,historico_progressivo:true}}));

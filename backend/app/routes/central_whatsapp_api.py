@@ -37,6 +37,7 @@ from app.services.central_whatsapp_consultas import (
     consultar_anexo,
     consultar_contexto_conversa,
     listar_filtros_conversas,
+    listar_conexoes_visiveis,
     registrar_leitura,
     listar_conversas,
     listar_historico,
@@ -576,6 +577,7 @@ def acompanhar_central(
     request: Request, empresa_id: int | None = Query(None, gt=0),
     conversa_id: int | None = Query(None, gt=0), credenciais=Depends(bearer),
     primeira_id: int | None = Query(None, gt=0), ultima_id: int | None = Query(None, gt=0),
+    conexao_id: int | None = Query(None, gt=0),
 ):
     from app.services.central_whatsapp_eventos import snapshot, transmitir
 
@@ -584,9 +586,9 @@ def acompanhar_central(
     token = credenciais.credentials
     intervalo = (primeira_id, ultima_id) if conversa_id and primeira_id and ultima_id else None
     argumentos = (token, empresa_id, conversa_id, _autorizar_eventos)
-    inicial = snapshot(*argumentos, intervalo) if intervalo else snapshot(*argumentos)
+    inicial = snapshot(*argumentos, intervalo, conexao_id)
     return StreamingResponse(
-        transmitir(request, *argumentos, inicial, intervalo),
+        transmitir(request, *argumentos, inicial, intervalo, conexao_id),
         media_type="text/event-stream",
         headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
     )
@@ -613,6 +615,17 @@ def consultar_conversas(
         busca=busca, responsavel_id=responsavel_id, status=status,
     )
     return _resposta_consulta(request, conversas)
+
+
+@router.get("/conexoes-visiveis")
+def consultar_conexoes_visiveis(
+    request: Request, identidade: dict = Depends(exigir_empresa_central), db: Session = Depends(obter_db_api),
+):
+    dados = {
+        "visao_geral": identidade["nivel"] in PERFIS_ADMINISTRATIVOS and identidade.get("empresa_propria", True),
+        "conexoes": listar_conexoes_visiveis(db, identidade=identidade),
+    }
+    return _resposta_consulta(request, dados)
 
 
 @router.get("/conversas/{conversa_id}/mensagens")
