@@ -48,7 +48,7 @@ INDICADORES = """
     COUNT(*) FILTER (WHERE status='cancelado') AS cancelados,
     COUNT(*) FILTER (WHERE status='falha') AS falhas,
     COUNT(*) FILTER (WHERE status='inconclusivo') AS inconclusivos,
-    COUNT(*) FILTER (WHERE status IN ('pendente','processando')) AS em_aberto,
+    COUNT(*) FILTER (WHERE status IN ('pendente','processando','pausado')) AS em_aberto,
     COUNT(DISTINCT lead_id) FILTER (WHERE status='enviado') AS leads_contatados,
     COUNT(DISTINCT lead_id) FILTER (WHERE resposta_em IS NOT NULL) AS recuperados,
     COUNT(DISTINCT lead_id) FILTER (WHERE resposta_em IS NOT NULL)::float

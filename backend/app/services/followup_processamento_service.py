@@ -152,7 +152,7 @@ def cancelar_followups_pendentes_por_resposta(
         .filter(
             FollowupAgendamento.empresa_id == empresa_id,
             FollowupAgendamento.conversa_id == conversa_id,
-            FollowupAgendamento.status.in_(("pendente", "processando")),
+            FollowupAgendamento.status.in_(("pendente", "processando", "pausado")),
         )
         .with_for_update()
         .all()

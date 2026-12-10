@@ -132,3 +132,26 @@
 :is(.st-key-followup_painel, .st-key-relatorios_painel) :is(.st-key-followup_card_quente, .st-key-followup_card_morna, .st-key-followup_card_fria) button p {
     color: inherit;
 }
+
+
+/* Gerenciamento de agendamentos */
+.st-key-followup_painel [class*="st-key-orion_agendamento_"] {
+    background: var(--orion-row);
+    border: 1px solid var(--orion-line);
+    border-radius: 12px;
+    padding: .8rem 1rem;
+}
+
+.st-key-followup_painel [class*="st-key-orion_agendamento_"]:hover {
+    border-color: var(--orion-focus);
+}
+
+.st-key-followup_painel [class*="st-key-orion_agendamento_"] strong {
+    color: var(--orion-ink);
+}
+
+.st-key-followup_painel [class*="st-key-orion_agendamento_"]
+[class*="st-key-gerenciar_followup_"] button:hover {
+    border-color: #a64d50 !important;
+    color: #ffb4a9 !important;
+}

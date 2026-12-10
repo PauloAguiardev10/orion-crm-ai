@@ -21,7 +21,7 @@ MEDIDAS = {
 }
 SITUACOES = {
     "enviado": "Enviado", "cancelado": "Cancelado", "pendente": "Pendente", "processando": "Em processamento",
-    "falha": "Falha", "inconclusivo": "Inconclusivo",
+    "falha": "Falha", "inconclusivo": "Inconclusivo", "pausado": "Pausado",
 }
 
 

@@ -8,6 +8,7 @@ import streamlit as st
 
 from app_pages.followup_manual import UNIDADES, render_manual
 from app_pages.followup_analise import render_operacao
+from app_pages.followup_agendamentos import render_agendamentos
 from components.tabela_orion import tabela_orion
 from components.seletor_periodo import limites_periodo, seletor_periodo
 from services.followup_configuracoes_service import (
@@ -22,6 +23,7 @@ from services.followup_configuracoes_service import (
 
 ESTADOS = {
     "pendente": ("Pendentes", "Pendente"),
+    "pausado": ("Pausados", "Pausado"),
     "processando": ("Em processamento", "Em processamento"),
     "enviado": ("Enviados", "Enviado"),
     "cancelado": ("Cancelados", "Cancelado"),
@@ -259,6 +261,33 @@ def _historico(agendamentos, empresa_id, config, laboratorio):
             "Agendado para": _data_local(item["agendado_para"], fuso),
             "Enviado em": _data_local(item["enviado_em"], fuso),
             "Cancelado em": _data_local(item["cancelado_em"], fuso),
+            "Pausas": item.get("quantidade_pausas") or 0,
+            "Ultima pausa": _data_local(
+                item.get("pausado_em"), fuso
+            ),
+            "Pausado por (ID)": (
+                item.get("pausado_por_usuario_id") or "-"
+            ),
+            "Ultima retomada": _data_local(
+                item.get("retomado_em"), fuso
+            ),
+            "Retomado por (ID)": (
+                item.get("retomado_por_usuario_id") or "-"
+            ),
+            "Reagendamentos": item.get("quantidade_reagendamentos") or 0,
+            "Horario anterior": _data_local(
+                item.get("agendado_para_anterior"), fuso
+            ),
+            "Ultima alteracao": _data_local(
+                item.get("reagendado_em"), fuso
+            ),
+            "Alterado por (ID)": (
+                item.get("reagendado_por_usuario_id") or "-"
+            ),
+            "Cancelado por (ID)": item.get("cancelado_por_usuario_id") or "-",
+            "Motivo do cancelamento": {
+                "cancelamento_manual": "Cancelamento pelo usuario",
+            }.get(item.get("motivo_cancelamento"), item.get("motivo_cancelamento") or "-"),
             "Resposta após envio": _data_local(item["resposta_em"], fuso),
             "Tentativas de envio": item["tentativas_envio"] if item["tentativas_envio"] is not None else "—",
             "Motivo da falha": item["erro_envio"] or "—",
@@ -291,6 +320,10 @@ def render_followup():
         return
 
     config = dados["configuracao"]
+    empresa_nome = (
+        st.session_state.get("empresa_ativa_nome")
+        or f"Empresa #{empresa_id}"
+    )
     laboratorio = os.getenv("ORION_FOLLOWUP_LAB") == "1"
     st.html(Path(__file__).resolve().parents[1] / "styles/followup.css")
     with st.container(key="followup_painel"):
@@ -300,10 +333,10 @@ def render_followup():
         if sucesso := st.session_state.pop(f"followup_sucesso_{empresa_id}", None):
             st.success(sucesso)
 
-        abas = ["Visão Geral", "Automático", "Manual (Seletivo)", "Modelos de Mensagens",
+        abas = ["Visão Geral", "Automático", "Manual (Seletivo)", "Agendamentos", "Modelos de Mensagens",
                 "Histórico de Disparos", "Configurações"]
         inicial = st.session_state.get("followup_aba", abas[0])
-        geral, automatico, manual, modelos, historico, configuracoes = st.tabs(
+        geral, automatico, manual, agenda, modelos, historico, configuracoes = st.tabs(
             abas, key="followup_aba", default=inicial, on_change="rerun",
         )
         with geral:
@@ -316,6 +349,24 @@ def render_followup():
         with manual:
             if manual.open:
                 render_manual(config, dados["mensagens"], acesso)
+        st.caption(f"Empresa ativa: {empresa_nome}")
+        with agenda:
+            if agenda.open:
+                try:
+                    ativos = listar_agendamentos_followup(
+                        **acesso, somente_ativos=True
+                    )
+                except PermissionError:
+                    st.error("Empresa nao autorizada.")
+                except Exception:
+                    st.error(
+                        "Nao foi possivel carregar os agendamentos ativos."
+                    )
+                else:
+                    render_agendamentos(
+                        ativos, config, acesso,
+                        historico=agendamentos,
+                    )
         with modelos:
             _modelos(config, dados["mensagens"], acesso)
         with historico:

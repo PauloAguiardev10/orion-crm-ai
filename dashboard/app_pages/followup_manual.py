@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from html import escape
 from zoneinfo import ZoneInfo
@@ -232,7 +232,7 @@ def _selecionar(leads, motivos, prefixo, fuso, preselecionado):
     return ids
 
 
-def _enviar_agendamento(empresa_id, ids, etapas):
+def _enviar_agendamento(empresa_id, ids, etapas, primeiro_envio_em=None):
     token = gerar_token_central(
         usuario_id=st.session_state["usuario_id"], empresa_id=st.session_state["empresa_login_id"],
     )
@@ -242,7 +242,13 @@ def _enviar_agendamento(empresa_id, ids, etapas):
         resposta = requests.post(
             origem.rstrip("/") + "/api/followup/manual/agendar",
             headers={"Authorization": f"Bearer {token}"},
-            json={"empresa_id": empresa_id, "leads": ids[i:i + 500], "etapas": etapas, "contato_autorizado": True},
+            json={
+                "empresa_id": empresa_id,
+                "leads": ids[i:i + 500],
+                "etapas": etapas,
+                "contato_autorizado": True,
+                "primeiro_envio_em": primeiro_envio_em,
+            },
             timeout=45,
         )
         if not resposta.ok:
@@ -251,15 +257,25 @@ def _enviar_agendamento(empresa_id, ids, etapas):
     return resultados
 
 
-def _prever_agendamento(empresa_id, intervalos):
+def _prever_agendamento(empresa_id, intervalos, primeiro_envio_em=None):
     token = gerar_token_central(usuario_id=st.session_state["usuario_id"], empresa_id=st.session_state["empresa_login_id"])
     origem = os.getenv("ORION_FOLLOWUP_API_URL") or os.getenv("ORION_API_INTERNA_URL", "http://127.0.0.1:8000")
     resposta = requests.post(
         origem.rstrip("/") + "/api/followup/manual/previsao",
         headers={"Authorization": f"Bearer {token}"},
-        json={"empresa_id": empresa_id, "intervalos": intervalos}, timeout=15,
+        json={
+            "empresa_id": empresa_id,
+            "intervalos": intervalos,
+            "primeiro_envio_em": primeiro_envio_em,
+        },
+        timeout=15,
     )
-    resposta.raise_for_status()
+    if not resposta.ok:
+        detalhe = resposta.json().get("detail")
+        raise ValueError(
+            detalhe if isinstance(detalhe, str)
+            else "Nao foi possivel validar o agendamento."
+        )
     dados = resposta.json()
     fuso = ZoneInfo(dados["fuso"])
     return [(datetime.fromisoformat(horario).astimezone(fuso)).strftime("%d/%m/%Y %H:%M")
@@ -299,7 +315,7 @@ def _clientes(config, acesso, rascunho, modelos_disponiveis):
     antecipado = preselecionado[1] if preselecionado and preselecionado[0] == empresa_id else None
     ids = _selecionar(filtrados, motivos, prefixo, fuso, antecipado)
     if st.button("Avançar para mensagens", type="primary",
-                 disabled=not ids or not config or not config["ativo"] or not modelos_disponiveis):
+                 disabled=not ids or not config or not config["ativo"]):
         selecionados = set(ids)
         rascunho["clientes"] = {c["id"]: c["nome"] or c["telefone"] or "Cliente sem identificação"
                                 for c in filtrados if c["id"] in selecionados}
@@ -310,22 +326,112 @@ def _clientes(config, acesso, rascunho, modelos_disponiveis):
         _ir_para(rascunho, 1)
 
 
+def _texto_etapa_manual(rascunho, ativos, numero):
+    modelo = rascunho.get("modelos", {}).get(numero)
+
+    if modelo is None:
+        return rascunho.get("personalizadas", {}).get(numero, "").strip()
+
+    return ativos.get(modelo, {}).get("texto", "")
+
+
 def _mensagens(rascunho, ativos, prefixo):
-    st.caption("Escolha os modelos já cadastrados na aba Modelos de Mensagens.")
+    st.caption(
+        "Escolha um modelo cadastrado ou escreva "
+        "uma mensagem personalizada para cada tentativa."
+    )
+
     escolhas = rascunho.setdefault("modelos", {})
-    quantidade = st.number_input("Tentativas por cliente", 1, 10, rascunho.get("quantidade", 1),
-                                 key=f"{prefixo}_tentativas", help="Limite máximo de mensagens para cada cliente.")
+    personalizadas = rascunho.setdefault("personalizadas", {})
+
+    quantidade = st.number_input(
+        "Tentativas por cliente",
+        1, 10, rascunho.get("quantidade", 1),
+        key=f"{prefixo}_tentativas",
+        help="Limite maximo de mensagens para cada cliente.",
+    )
+
     rascunho["quantidade"] = int(quantidade)
     opcoes = list(ativos)
+    bloqueado = False
+
     for numero in range(1, int(quantidade) + 1):
-        anterior = escolhas.get(numero)
-        escolhas[numero] = st.selectbox(
-            f"Modelo da tentativa {numero}", list(ativos),
-            format_func=lambda n: f"Modelo {n} · {ativos[n]['texto'][:42]}",
-            index=opcoes.index(anterior) if anterior in ativos else min(numero - 1, len(ativos) - 1),
-            key=f"{prefixo}_modelo_{numero}", help="O texto completo aparece na revisão.",
-        )
-    _navegacao(rascunho, 0, "Avançar para agendamento", 2)
+        with st.container(border=True):
+            st.markdown(f"**Tentativa {numero}**")
+
+            tipos = ["Modelo cadastrado", "Mensagem personalizada"]
+            if not ativos:
+                tipos = ["Mensagem personalizada"]
+
+            anterior = escolhas.get(numero)
+
+            indice = (
+                1 if len(tipos) == 2
+                and numero in escolhas
+                and anterior is None
+                else 0
+            )
+
+            tipo = st.radio(
+                "Tipo de mensagem",
+                tipos,
+                index=indice,
+                horizontal=True,
+                key=f"{prefixo}_tipo_{numero}_{bool(ativos)}",
+            )
+
+            if tipo == "Modelo cadastrado":
+                escolhas[numero] = st.selectbox(
+                    "Modelo de mensagem",
+                    opcoes,
+                    format_func=lambda n: (
+                        f"Modelo {n} - {ativos[n]['texto'][:42]}"
+                    ),
+                    index=(
+                        opcoes.index(anterior)
+                        if anterior in ativos
+                        else min(numero - 1, len(opcoes) - 1)
+                    ),
+                    key=f"{prefixo}_modelo_{numero}_{tuple(opcoes)}",
+                )
+
+            else:
+                escolhas[numero] = None
+
+                personalizadas[numero] = st.text_area(
+                    "Mensagem personalizada",
+                    value=personalizadas.get(numero, ""),
+                    max_chars=4000,
+                    height=140,
+                    key=f"{prefixo}_personalizada_{numero}",
+                    placeholder="Escreva sua mensagem...",
+                )
+
+                st.caption(
+                    f"{len(personalizadas[numero])} / 4000 caracteres"
+                )
+
+            mensagem = _texto_etapa_manual(
+                rascunho, ativos, numero
+            )
+
+            if mensagem.strip():
+                st.caption("Previa da mensagem")
+                st.markdown(
+                    '<div class="followup-previa">'
+                    + escape(mensagem).replace(chr(10), "<br>")
+                    + "</div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                bloqueado = True
+                st.warning("Informe uma mensagem para esta tentativa.")
+
+    _navegacao(
+        rascunho, 0,
+        "Avancar para agendamento", 2,
+        bloqueado=bloqueado,
+    )
 
 
 def _navegacao(rascunho, anterior, rotulo, seguinte, *, bloqueado=False):
@@ -338,10 +444,80 @@ def _navegacao(rascunho, anterior, rotulo, seguinte, *, bloqueado=False):
 
 def _programacao(rascunho, ativos, prefixo, empresa_id, fuso):
     st.caption(f"A primeira espera começa na confirmação. As próximas começam após o envio anterior. Fuso da empresa: {fuso}.")
+    zona = ZoneInfo(fuso)
+    agora = datetime.now(zona)
+
+    modos = [
+        "Por intervalo",
+        "Escolher data e horario",
+    ]
+
+    modo = st.radio(
+        "Como deseja programar o primeiro disparo?",
+        modos,
+        index=modos.index(
+            rascunho.get("modo_agendamento", modos[0])
+        ),
+        horizontal=True,
+        key=f"{prefixo}_modo_agendamento",
+    )
+
+    rascunho["modo_agendamento"] = modo
+    primeiro_envio_em = None
+
+    if modo == modos[1]:
+        sugestao = agora + timedelta(hours=3)
+        anterior = rascunho.get("data_escolhida")
+
+        if anterior:
+            sugestao = datetime.fromisoformat(anterior).astimezone(zona)
+
+        a, b = st.columns(2)
+
+        data = a.date_input(
+            "Data do primeiro disparo",
+            value=max(sugestao.date(), agora.date()),
+            min_value=agora.date(),
+            format="DD/MM/YYYY",
+            key=f"{prefixo}_data_primeiro_envio",
+        )
+
+        hora = b.time_input(
+            "Horario do primeiro disparo",
+            value=sugestao.time().replace(second=0, microsecond=0),
+            step=60,
+            key=f"{prefixo}_hora_primeiro_envio",
+        )
+
+        escolhido = datetime.combine(
+            data, hora, tzinfo=zona
+        )
+
+        primeiro_envio_em = escolhido.isoformat()
+        rascunho["data_escolhida"] = primeiro_envio_em
+
+        st.caption(f"Fuso horario da empresa: {fuso}")
+
+        if escolhido <= agora:
+            st.warning("Escolha uma data e horario futuros.")
+
+            _navegacao(
+                rascunho, 1,
+                "Avancar para revisao", 3,
+                bloqueado=True,
+            )
+            return
+
+    rascunho["primeiro_envio_em"] = primeiro_envio_em
+
     valores = rascunho.setdefault("intervalos", {})
     unidades = rascunho.setdefault("unidades", {})
     intervalos = []
     for numero in range(1, rascunho["quantidade"] + 1):
+        if numero == 1 and primeiro_envio_em is not None:
+            intervalos.append(1)
+            continue
+
         modelo = rascunho["modelos"][numero]
         a, b = st.columns(2)
         unidade = b.selectbox(f"Unidade da tentativa {numero}", list(UNIDADES),
@@ -350,7 +526,11 @@ def _programacao(rascunho, ativos, prefixo, empresa_id, fuso):
         unidades[numero] = unidade
         chave = (numero, modelo, unidade)
         fator = UNIDADES[unidade]
-        padrao = max(1, ativos[modelo]["intervalo_minutos"] // fator)
+        intervalo_padrao = (
+            ativos[modelo]["intervalo_minutos"]
+            if modelo in ativos else 180
+        )
+        padrao = max(1, intervalo_padrao // fator)
         valor = a.number_input(
             f"Espera da tentativa {numero}", 1, 43200 // fator, valores.get(chave, padrao),
             key=f"{prefixo}_intervalo_{numero}_{modelo}_{unidade}",
@@ -359,10 +539,22 @@ def _programacao(rascunho, ativos, prefixo, empresa_id, fuso):
         valores[chave] = int(valor)
         intervalos.append(int(valor) * fator)
     try:
-        horarios = _prever_agendamento(empresa_id, intervalos)
+        horarios = _prever_agendamento(
+            empresa_id,
+            intervalos,
+            primeiro_envio_em,
+        )
         if len(horarios) != len(intervalos):
             raise ValueError("Previsão incompleta.")
-    except (requests.RequestException, ValueError, KeyError):
+    except ValueError as erro:
+        st.warning(str(erro))
+        _navegacao(
+            rascunho, 1,
+            "Avancar para revisao", 3,
+            bloqueado=True,
+        )
+        return
+    except (requests.RequestException, KeyError):
         st.error("Não foi possível calcular os horários. Confira se o Follow-up está ativo e tente novamente.")
         _navegacao(rascunho, 1, "Avançar para revisão", 3, bloqueado=True)
         return
@@ -396,12 +588,19 @@ def _revisar(rascunho, ativos, prefixo, empresa_id):
     etapas = []
     for numero, (minutos, horario) in enumerate(zip(rascunho["minutos"], rascunho["horarios"]), 1):
         modelo = rascunho["modelos"][numero]
-        texto = ativos[modelo]["texto"]
+        texto = _texto_etapa_manual(rascunho, ativos, numero)
         st.markdown(f"**Tentativa {numero} · prevista para {horario}**")
         st.markdown(f'<div class="followup-previa">{escape(texto).replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
         etapas.append({"modelo": modelo, "intervalo_minutos": minutos, "texto_confirmado": texto})
     st.caption("A programação é estimada. Respostas, atendimento humano e descadastramentos interrompem as próximas tentativas.")
-    confirmacao = sha256(json.dumps([ids, etapas], sort_keys=True).encode()).hexdigest()[:16]
+    primeiro_envio_em = rascunho.get("primeiro_envio_em")
+
+    confirmacao = sha256(
+        json.dumps(
+            [ids, etapas, primeiro_envio_em],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()[:16]
     consentimento = st.checkbox(
         "Confirmo que os clientes selecionados têm relacionamento comercial e autorizaram o contato.",
         key=f"{prefixo}_consentimento_{confirmacao}",
@@ -411,7 +610,12 @@ def _revisar(rascunho, ativos, prefixo, empresa_id):
         _ir_para(rascunho, 2)
     if b.button("Iniciar Follow-up", type="primary", disabled=not consentimento):
         try:
-            rascunho["recibo"] = _enviar_agendamento(empresa_id, ids, etapas)
+            rascunho["recibo"] = _enviar_agendamento(
+                empresa_id,
+                ids,
+                etapas,
+                primeiro_envio_em,
+            )
         except (requests.RequestException, ValueError):
             st.error("Não foi possível confirmar todas as sequências. Consulte o Histórico antes de tentar novamente.")
         else:
@@ -430,18 +634,21 @@ def render_manual(config, modelos, acesso):
     if not config or not config["ativo"]:
         st.info("Ative o Follow-up desta empresa na aba Automático para prosseguir.")
     elif not ativos:
-        st.info("Habilite pelo menos uma mensagem na aba Modelos de Mensagens.")
+        st.caption("Voce pode utilizar mensagens personalizadas.")
     if etapa == 0:
         _clientes(config, acesso, rascunho, bool(ativos))
     elif rascunho.get("recibo"):
         _revisar(rascunho, ativos, prefixo, empresa_id)
-    elif not config or not config["ativo"] or not ativos:
+    elif not config or not config["ativo"]:
         if st.button("Voltar à seleção"):
             _ir_para(rascunho, 0)
     elif etapa == 1:
         _mensagens(rascunho, ativos, prefixo)
-    elif any(rascunho["modelos"][i] not in ativos for i in range(1, rascunho["quantidade"] + 1)):
-        st.warning("Um modelo foi desativado. Escolha outra mensagem para continuar.")
+    elif any(
+        not _texto_etapa_manual(rascunho, ativos, i).strip()
+        for i in range(1, rascunho["quantidade"] + 1)
+    ):
+        st.warning("Uma mensagem esta vazia ou seu modelo foi desativado. Revise as mensagens.")
         if st.button("Voltar às mensagens"):
             _ir_para(rascunho, 1)
     elif etapa == 2:

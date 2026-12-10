@@ -5,7 +5,10 @@ from uuid import uuid4
 
 from app.models.models import ConexaoCanal, Conversa, FollowupAgendamento, FollowupConfiguracao, Lead, Mensagem
 from app.services.followup_destinatario_service import chat_id_whatsapp_valido
-from app.services.followup_horarios import calcular_primeiro_followup
+from app.services.followup_horarios import (
+    calcular_primeiro_followup,
+    horario_followup_permitido,
+)
 from app.services.followup_service import contato_descadastrado, verificar_elegibilidade_primeiro_followup
 
 
@@ -57,7 +60,7 @@ def sequencia_em_andamento(db, *, empresa_id, lead_id, conversa_id):
     return db.query(FollowupAgendamento.id).filter(
         FollowupAgendamento.empresa_id == empresa_id,
         (FollowupAgendamento.lead_id == lead_id) | (FollowupAgendamento.conversa_id == conversa_id),
-        FollowupAgendamento.status.in_(("pendente", "processando", "inconclusivo")),
+        FollowupAgendamento.status.in_(("pendente", "processando", "pausado", "inconclusivo")),
     ).first() is not None
 
 
@@ -70,7 +73,42 @@ def _agendar_data(config, base, minutos):
     )
 
 
-def criar_agendamento_manual(db, *, empresa_id, lead_id, operador_id, plano, somente_consulta=False):
+def validar_primeiro_envio_manual(config, data, agora=None):
+    if data.tzinfo is None or data.utcoffset() is None:
+        return False, "data_sem_fuso_horario"
+
+    agora = agora or datetime.now(timezone.utc)
+
+    if data <= agora:
+        return False, "data_deve_ser_futura"
+
+    permitido = horario_followup_permitido(
+        data,
+        fuso_horario=config.fuso_horario,
+        segunda_sexta_inicio=config.segunda_sexta_inicio,
+        segunda_sexta_fim=config.segunda_sexta_fim,
+        sabado_ativo=config.sabado_ativo,
+        sabado_inicio=config.sabado_inicio,
+        sabado_fim=config.sabado_fim,
+        domingo_ativo=config.domingo_ativo,
+    )
+
+    if not permitido:
+        return False, "horario_fora_do_periodo_permitido"
+
+    return True, "horario_permitido"
+
+
+def criar_agendamento_manual(
+    db,
+    *,
+    empresa_id,
+    lead_id,
+    operador_id,
+    plano,
+    somente_consulta=False,
+    primeiro_envio_em=None,
+):
     config = db.query(FollowupConfiguracao).filter_by(empresa_id=empresa_id, ativo=True).first()
     if config is None:
         return None, "followup_empresa_desativado"
@@ -99,7 +137,21 @@ def criar_agendamento_manual(db, *, empresa_id, lead_id, operador_id, plano, som
         return None, motivo
     if somente_consulta:
         return None, motivo
-    agendamento.agendado_para = _agendar_data(config, agora, plano[0]["intervalo_minutos"])
+    if primeiro_envio_em is not None:
+        permitido, motivo = validar_primeiro_envio_manual(
+            config, primeiro_envio_em
+        )
+
+        if not permitido:
+            return None, motivo
+
+        agendamento.agendado_para = (
+            primeiro_envio_em.astimezone(timezone.utc)
+        )
+    else:
+        agendamento.agendado_para = _agendar_data(
+            config, agora, plano[0]["intervalo_minutos"]
+        )
     db.add(agendamento)
     db.flush()
     return agendamento, "agendado"

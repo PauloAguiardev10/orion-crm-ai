@@ -418,6 +418,7 @@ def listar_agendamentos_followup(
     nivel: str,
     empresa_login_id: int,
     limite: int = 200,
+    somente_ativos: bool = False,
 ) -> list[dict]:
     """Lista agendamentos da empresa autorizada, sem alterar dados."""
 
@@ -436,12 +437,26 @@ def listar_agendamentos_followup(
     if not 1 <= limite <= 500:
         raise ValueError("Limite deve estar entre 1 e 500.")
 
+    if somente_ativos:
+        filtro_status = (
+            "AND a.status IN "
+            "('pendente', 'processando', 'pausado')"
+        )
+        ordenacao = "a.agendado_para ASC, a.id ASC"
+        clausula_limite = ""
+        parametros = (empresa_id,)
+    else:
+        filtro_status = ""
+        ordenacao = "a.criado_em DESC, a.id DESC"
+        clausula_limite = "LIMIT %s"
+        parametros = (empresa_id, limite)
+
     conn = conectar()
 
     try:
         with conn.cursor() as cursor:
             cursor.execute(
-                """
+                f"""
                 SELECT
                     a.id,
                     a.empresa_id,
@@ -457,6 +472,17 @@ def listar_agendamentos_followup(
                     a.tentativas_envio,
                     a.enviado_em,
                     a.cancelado_em,
+                    a.cancelado_por_usuario_id,
+                    a.motivo_cancelamento,
+            a.reagendado_por_usuario_id,
+            a.agendado_para_anterior,
+            a.reagendado_em,
+            a.quantidade_reagendamentos,
+                    a.pausado_em,
+                    a.pausado_por_usuario_id,
+                    a.retomado_em,
+                    a.retomado_por_usuario_id,
+                    a.quantidade_pausas,
                     a.erro_envio,
                     a.criado_em
                 FROM followup_agendamentos a
@@ -481,10 +507,11 @@ def listar_agendamentos_followup(
                       )
                 ) recuperacao ON true
                 WHERE a.empresa_id = %s
-                ORDER BY a.criado_em DESC, a.id DESC
-                LIMIT %s
+                {filtro_status}
+                ORDER BY {ordenacao}
+                {clausula_limite}
                 """,
-                (empresa_id, limite),
+                parametros,
             )
 
             colunas = [

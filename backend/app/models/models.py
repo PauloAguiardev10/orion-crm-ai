@@ -1000,11 +1000,11 @@ class FollowupAgendamento(Base):
         CheckConstraint("modalidade IN ('automatico', 'manual')", name="ck_followup_modalidade"),
         Index(
             "ux_followup_lead_em_execucao", "empresa_id", "lead_id", unique=True,
-            postgresql_where=text("status IN ('pendente', 'processando')"),
+            postgresql_where=text("status IN ('pendente', 'processando', 'pausado')"),
         ),
         CheckConstraint(
             "status IN ("
-            "'pendente', 'processando', 'enviado', "
+            "'pendente', 'processando', 'pausado', 'enviado', "
             "'cancelado', 'falha', 'inconclusivo')",
             name="ck_followup_status",
         ),
@@ -1078,6 +1078,20 @@ class FollowupAgendamento(Base):
 
     enviado_em = Column(DateTime(timezone=True), nullable=True)
     cancelado_em = Column(DateTime(timezone=True), nullable=True)
+    pausado_em = Column(DateTime(timezone=True), nullable=True)
+    pausado_por_usuario_id = Column(Integer, nullable=True)
+    retomado_em = Column(DateTime(timezone=True), nullable=True)
+    retomado_por_usuario_id = Column(Integer, nullable=True)
+    quantidade_pausas = Column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
+    cancelado_por_usuario_id = Column(Integer, nullable=True)
+    motivo_cancelamento = Column(String(100), nullable=True)
+    reagendado_por_usuario_id = Column(Integer, nullable=True)
+    agendado_para_anterior = Column(DateTime(timezone=True), nullable=True)
+    reagendado_em = Column(DateTime(timezone=True), nullable=True)
+    quantidade_reagendamentos = Column(Integer, nullable=False, default=0, server_default="0")
 
 class FollowupConfiguracao(Base):
     __tablename__ = "followup_configuracoes"
