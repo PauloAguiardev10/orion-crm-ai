@@ -379,7 +379,8 @@ def render_sidebar():
             "parceiro_admin",
             "admin_empresa",
         ]:
-            menu.remove("🎯 Follow-up")
+            if nivel != "vendedor":
+                menu.remove("🎯 Follow-up")
             menu.remove("📑 Relatórios")
 
         # Empresas: acesso Orion e parceiros

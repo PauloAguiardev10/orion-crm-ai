@@ -10,8 +10,8 @@ MODELOS_PADRAO_ORION = (
 )
 
 
-def listar_leads_followup_manual(empresa_id, *, nivel, empresa_login_id):
-    validar_acesso_configuracoes_followup(nivel=nivel, empresa_login_id=empresa_login_id, empresa_id=empresa_id)
+def listar_leads_followup_manual(empresa_id, *, nivel, empresa_login_id, usuario_id=None):
+    validar_acesso_operacional_followup(nivel=nivel, empresa_login_id=empresa_login_id, empresa_id=empresa_id)
     conn = conectar()
     try:
         with conn.cursor() as cursor:
@@ -34,16 +34,28 @@ def listar_leads_followup_manual(empresa_id, *, nivel, empresa_login_id):
                            max(m.criado_em) FILTER (WHERE m.from_me IS TRUE) AS ultimo_envio
                     FROM mensagens m WHERE m.empresa_id=l.empresa_id AND m.conversa_id=c.id
                 ) contato ON true
-                WHERE l.empresa_id=%s ORDER BY l.criado_em DESC, l.id DESC
-            """, (int(empresa_id),))
+                WHERE l.empresa_id=%s
+                  AND (%s IS FALSE OR e.usuario_id=%s)
+                ORDER BY l.criado_em DESC, l.id DESC
+            """, (int(empresa_id), nivel == 'vendedor', usuario_id))
             colunas = [campo[0] for campo in cursor.description]
             return [dict(zip(colunas, linha)) for linha in cursor.fetchall()]
     finally:
         conn.close()
 
 
-def listar_opcoes_followup_manual(empresa_id, *, nivel, empresa_login_id):
-    validar_acesso_configuracoes_followup(nivel=nivel, empresa_login_id=empresa_login_id, empresa_id=empresa_id)
+def listar_opcoes_followup_manual(empresa_id, *, nivel, empresa_login_id, usuario_id=None):
+    validar_acesso_operacional_followup(nivel=nivel, empresa_login_id=empresa_login_id, empresa_id=empresa_id)
+    if nivel == "vendedor":
+        registros = listar_leads_followup_manual(
+            empresa_id, nivel=nivel,
+            empresa_login_id=empresa_login_id,
+            usuario_id=usuario_id,
+        )
+        return {
+            campo: {r[campo] for r in registros if r.get(campo)}
+            for campo in ("vendedor", "servico", "origem")
+        }
     conn = conectar()
     try:
         with conn.cursor() as cursor:
@@ -124,7 +136,7 @@ def carregar_configuracoes_followup(
 ) -> dict:
     """Consulta configuracoes e modelos da empresa autorizada."""
 
-    validar_acesso_configuracoes_followup(
+    validar_acesso_operacional_followup(
         nivel=nivel,
         empresa_login_id=empresa_login_id,
         empresa_id=empresa_id,
@@ -417,12 +429,13 @@ def listar_agendamentos_followup(
     *,
     nivel: str,
     empresa_login_id: int,
+    usuario_id=None,
     limite: int = 200,
     somente_ativos: bool = False,
 ) -> list[dict]:
     """Lista agendamentos da empresa autorizada, sem alterar dados."""
 
-    validar_acesso_configuracoes_followup(
+    validar_acesso_operacional_followup(
         nivel=nivel,
         empresa_login_id=empresa_login_id,
         empresa_id=empresa_id,
@@ -450,6 +463,18 @@ def listar_agendamentos_followup(
         ordenacao = "a.criado_em DESC, a.id DESC"
         clausula_limite = "LIMIT %s"
         parametros = (empresa_id, limite)
+
+    filtro_carteira = ""
+    if nivel == "vendedor":
+        filtro_carteira = """
+            AND a.modalidade = 'manual'
+            AND especialista.usuario_id = %s
+        """
+        parametros = (
+            (empresa_id, usuario_id)
+            if somente_ativos
+            else (empresa_id, usuario_id, limite)
+        )
 
     conn = conectar()
 
@@ -507,6 +532,7 @@ def listar_agendamentos_followup(
                       )
                 ) recuperacao ON true
                 WHERE a.empresa_id = %s
+                {filtro_carteira}
                 {filtro_status}
                 ORDER BY {ordenacao}
                 {clausula_limite}
@@ -526,3 +552,18 @@ def listar_agendamentos_followup(
 
     finally:
         conn.close()
+
+
+def validar_acesso_operacional_followup(*, nivel, empresa_login_id, empresa_id):
+    if nivel == "vendedor":
+        if int(empresa_id or 0) <= 0:
+            raise PermissionError("Empresa invalida.")
+        if int(empresa_login_id or 0) != int(empresa_id):
+            raise PermissionError("Empresa nao autorizada.")
+        return
+
+    validar_acesso_configuracoes_followup(
+        nivel=nivel,
+        empresa_login_id=empresa_login_id,
+        empresa_id=empresa_id,
+    )

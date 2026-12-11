@@ -30,6 +30,17 @@ MOTIVOS = {
     "sequencia_ativa_ou_inconclusiva": "Já tem sequência ativa ou envio inconclusivo",
     "cliente_respondeu_apos_inicio_manual": "O cliente respondeu após o agendamento",
 }
+MOTIVOS.update({
+    "lead_sem_conversa_valida": "Cliente indispon\u00edvel",
+    "cliente_fora_da_carteira": "Cliente de outro vendedor",
+    "cliente_sem_responsavel": "Cliente sem vendedor respons\u00e1vel",
+    "cliente_sem_cadastro_vinculado": "Cadastro do cliente incompleto",
+    "selecionar_conexao_comercial": "Mais de um WhatsApp comercial dispon\u00edvel",
+    "conversa_comercial_duplicada": "Mais de uma conversa encontrada",
+    "telefone_nao_confirmado": "N\u00famero de WhatsApp n\u00e3o confirmado",
+    "destinatario_invalido": "Telefone inv\u00e1lido",
+})
+
 ORIENTACOES = {
     "followup_empresa_desativado": "Ative o Follow-up na aba Automático, se a empresa estiver pronta para enviar.",
     "lead_sem_conversa_valida": "Confirme no cadastro se o cliente tem uma conversa de WhatsApp vinculada.",
@@ -43,6 +54,17 @@ ORIENTACOES = {
     "sequencia_ativa_ou_inconclusiva": "Consulte o Histórico antes de agendar novamente.",
     "cliente_respondeu_apos_inicio_manual": "Leia a resposta na conversa e continue o atendimento.",
 }
+ORIENTACOES.update({
+    "lead_sem_conversa_valida": "Confira o cadastro do cliente.",
+    "cliente_fora_da_carteira": "Selecione um cliente da sua carteira.",
+    "cliente_sem_responsavel": "Atribua um vendedor ao cliente.",
+    "cliente_sem_cadastro_vinculado": "Revise o cadastro do cliente.",
+    "selecionar_conexao_comercial": "Solicite a revis\u00e3o dos WhatsApps comerciais ao gestor.",
+    "conversa_comercial_duplicada": "Solicite a revis\u00e3o do cadastro ao gestor.",
+    "telefone_nao_confirmado": "Confira o telefone cadastrado.",
+    "destinatario_invalido": "Confira o telefone do cliente.",
+})
+
 ETAPAS = ("Selecionar clientes", "Configurar mensagens", "Definir agendamento", "Revisar e confirmar")
 
 
@@ -149,7 +171,32 @@ def _filtros(leads, opcoes, prefixo, fuso):
     return filtrados
 
 
-def _consultar_elegibilidade(empresa_id, ids):
+def _consultar_conexoes_comerciais(empresa_id, ids):
+    token = gerar_token_central(
+        usuario_id=st.session_state["usuario_id"],
+        empresa_id=st.session_state["empresa_login_id"],
+    )
+    origem = os.getenv("ORION_FOLLOWUP_API_URL") or os.getenv(
+        "ORION_API_INTERNA_URL", "http://127.0.0.1:8000"
+    )
+    resultados = {}
+
+    for i in range(0, len(ids), 500):
+        resposta = requests.post(
+            origem.rstrip("/") + "/api/followup/manual/conexoes",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"empresa_id": empresa_id, "leads": ids[i:i + 500]},
+            timeout=30,
+        )
+        resposta.raise_for_status()
+        resultados.update({
+            int(k): v for k, v in resposta.json().items()
+        })
+
+    return resultados
+
+
+def _consultar_elegibilidade(empresa_id, ids, conexoes=None):
     token = gerar_token_central(usuario_id=st.session_state["usuario_id"], empresa_id=st.session_state["empresa_login_id"])
     origem = os.getenv("ORION_FOLLOWUP_API_URL") or os.getenv("ORION_API_INTERNA_URL", "http://127.0.0.1:8000")
     resultados = {}
@@ -157,7 +204,14 @@ def _consultar_elegibilidade(empresa_id, ids):
         resposta = requests.post(
             origem.rstrip("/") + "/api/followup/manual/elegibilidade",
             headers={"Authorization": f"Bearer {token}"},
-            json={"empresa_id": empresa_id, "leads": ids[posicao:posicao + 500]}, timeout=30,
+            json={
+                "empresa_id": empresa_id,
+                "leads": ids[posicao:posicao + 500],
+                "conexoes": {
+                    k: v for k, v in (conexoes or {}).items()
+                    if k in ids[posicao:posicao + 500]
+                },
+            }, timeout=30,
         )
         resposta.raise_for_status()
         resultados.update({int(chave): valor for chave, valor in resposta.json().items()})
@@ -232,7 +286,9 @@ def _selecionar(leads, motivos, prefixo, fuso, preselecionado):
     return ids
 
 
-def _enviar_agendamento(empresa_id, ids, etapas, primeiro_envio_em=None):
+def _enviar_agendamento(
+    empresa_id, ids, etapas, primeiro_envio_em=None, conexoes=None,
+):
     token = gerar_token_central(
         usuario_id=st.session_state["usuario_id"], empresa_id=st.session_state["empresa_login_id"],
     )
@@ -245,6 +301,10 @@ def _enviar_agendamento(empresa_id, ids, etapas, primeiro_envio_em=None):
             json={
                 "empresa_id": empresa_id,
                 "leads": ids[i:i + 500],
+                "conexoes": {
+                    k: v for k, v in (conexoes or {}).items()
+                    if k in ids[i:i + 500]
+                },
                 "etapas": etapas,
                 "contato_autorizado": True,
                 "primeiro_envio_em": primeiro_envio_em,
@@ -624,34 +684,339 @@ def _revisar(rascunho, ativos, prefixo, empresa_id):
 
 def render_manual(config, modelos, acesso):
     empresa_id = acesso["empresa_id"]
-    prefixo = f"manual_{empresa_id}"
-    rascunho = st.session_state.setdefault(f"manual_rascunho_{empresa_id}", {"etapa": 0})
-    etapa = rascunho["etapa"]
-    ativos = {m["numero_tentativa"]: m for m in modelos if m["ativo"] and m["texto"]}
-    st.caption(f"Etapa {etapa + 1} de {len(ETAPAS)}")
-    st.progress((etapa + 1) / len(ETAPAS))
-    st.subheader(ETAPAS[etapa])
+    usuario_id = st.session_state["usuario_id"]
+    prefixo = f"manual_simples_{empresa_id}_{usuario_id}"
+
+    st.subheader("Follow-up Manual")
+    st.caption("Selecione os clientes, prepare a mensagem e programe o envio.")
+
+    if recibo := st.session_state.pop(f"{prefixo}_resultado", None):
+        total = sum(r["agendamento_id"] is not None for r in recibo)
+        st.success(f"{total} de {len(recibo)} clientes agendados.")
+        for r in recibo:
+            if r["agendamento_id"] is None:
+                st.warning(
+                    f"Cliente #{r['lead_id']}: "
+                    + MOTIVOS.get(r["situacao"], r["situacao"])
+                )
+
     if not config or not config["ativo"]:
-        st.info("Ative o Follow-up desta empresa na aba Automático para prosseguir.")
-    elif not ativos:
-        st.caption("Voce pode utilizar mensagens personalizadas.")
-    if etapa == 0:
-        _clientes(config, acesso, rascunho, bool(ativos))
-    elif rascunho.get("recibo"):
-        _revisar(rascunho, ativos, prefixo, empresa_id)
-    elif not config or not config["ativo"]:
-        if st.button("Voltar à seleção"):
-            _ir_para(rascunho, 0)
-    elif etapa == 1:
-        _mensagens(rascunho, ativos, prefixo)
-    elif any(
-        not _texto_etapa_manual(rascunho, ativos, i).strip()
-        for i in range(1, rascunho["quantidade"] + 1)
-    ):
-        st.warning("Uma mensagem esta vazia ou seu modelo foi desativado. Revise as mensagens.")
-        if st.button("Voltar às mensagens"):
-            _ir_para(rascunho, 1)
-    elif etapa == 2:
-        _programacao(rascunho, ativos, prefixo, empresa_id, config["fuso_horario"])
+        st.info("O Follow-up precisa ser ativado pelo administrador.")
+        return
+
+    acesso_clientes = dict(acesso, usuario_id=usuario_id)
+    fuso = ZoneInfo(config["fuso_horario"])
+
+    try:
+        leads = listar_leads_followup_manual(**acesso_clientes)
+        opcoes = listar_opcoes_followup_manual(**acesso_clientes)
+    except Exception:
+        st.error("Nao foi possivel consultar os clientes.")
+        return
+
+    st.markdown("### 1. Selecionar clientes")
+
+    a, b, c = st.columns(3)
+
+    nome_busca = a.text_input(
+        "Nome do cliente",
+        placeholder="Buscar por nome...",
+        key=f"{prefixo}_busca_nome",
+    )
+
+    telefone_busca = b.text_input(
+        "Telefone",
+        placeholder="DDD ou numero...",
+        key=f"{prefixo}_busca_telefone",
+    )
+
+    vendedores = sorted({
+        lead["vendedor"]
+        for lead in leads if lead.get("vendedor")
+    })
+
+    if acesso["nivel"] == "vendedor":
+        c.caption("Carteira comercial")
+        c.write(", ".join(vendedores) or "Minha carteira")
+        vendedor_busca = None
     else:
-        _revisar(rascunho, ativos, prefixo, empresa_id)
+        vendedor_busca = c.selectbox(
+            "Vendedor responsavel",
+            [None, *vendedores],
+            format_func=lambda v: v or "Todos os vendedores",
+            key=f"{prefixo}_busca_vendedor",
+        )
+
+    nome_normalizado = _texto_normalizado(nome_busca.strip())
+    telefone_normalizado = "".join(
+        c for c in telefone_busca if c.isdecimal()
+    )
+
+    filtrados = [
+        lead for lead in leads
+        if nome_normalizado in _texto_normalizado(lead["nome"])
+        and telefone_normalizado in "".join(
+            c for c in (lead["telefone"] or "") if c.isdecimal()
+        )
+        and (
+            vendedor_busca is None
+            or lead["vendedor"] == vendedor_busca
+        )
+    ]
+
+    with st.expander("Filtros avancados", expanded=False):
+        filtrados = _filtros(
+            filtrados, opcoes, f"{prefixo}_avancados", fuso
+        )
+
+    if not filtrados:
+        st.info("Nenhum cliente encontrado.")
+        return
+
+    conexoes_escolhidas = {}
+
+    try:
+        conexoes_disponiveis = _consultar_conexoes_comerciais(
+            empresa_id, [l["id"] for l in filtrados]
+        )
+
+        grupos = {}
+
+        for lead in filtrados:
+            dados = conexoes_disponiveis.get(lead["id"], {})
+            opcoes_conexao = dados.get("conexoes", [])
+
+            if len(opcoes_conexao) == 1:
+                conexoes_escolhidas[lead["id"]] = opcoes_conexao[0]["id"]
+
+            elif len(opcoes_conexao) > 1:
+                responsavel = dados["responsavel_id"]
+
+                if responsavel not in grupos:
+                    grupos[responsavel] = {
+                        "nome": lead.get("vendedor") or "Responsavel",
+                        "opcoes": opcoes_conexao,
+                        "leads": [],
+                    }
+
+                grupos[responsavel]["leads"].append(lead["id"])
+
+        if grupos:
+            st.markdown("**WhatsApp comercial**")
+
+        for responsavel, grupo in grupos.items():
+            nomes = {
+                c["id"]: f"{c['nome']} (#{c['id']})"
+                for c in grupo["opcoes"]
+            }
+
+            escolhido = st.selectbox(
+                f"WhatsApp de {grupo['nome']}",
+                [None, *nomes],
+                format_func=lambda v: (
+                    nomes[v] if v is not None
+                    else "Selecionar WhatsApp"
+                ),
+                key=f"{prefixo}_conexao_{responsavel}",
+            )
+
+            if escolhido is not None:
+                for lead_id in grupo["leads"]:
+                    conexoes_escolhidas[lead_id] = escolhido
+
+        motivos = _consultar_elegibilidade(
+            empresa_id,
+            [l["id"] for l in filtrados],
+            conexoes_escolhidas,
+        )
+
+        for grupo in grupos.values():
+            for lead_id in grupo["leads"]:
+                if lead_id not in conexoes_escolhidas:
+                    motivos[lead_id] = "selecionar_conexao_comercial"
+    except (requests.RequestException, ValueError):
+        st.error("Nao foi possivel validar os clientes.")
+        return
+
+    antecipado = st.session_state.pop(
+        "followup_lead_selecionado", None
+    )
+    preselecionado = (
+        antecipado[1]
+        if antecipado and antecipado[0] == empresa_id
+        else None
+    )
+
+    ids = _selecionar(
+        filtrados, motivos, prefixo, fuso, preselecionado
+    )
+
+    st.divider()
+    st.markdown("### 2. Mensagens")
+
+    ativos = {
+        m["numero_tentativa"]: m
+        for m in modelos if m["ativo"] and m["texto"]
+    }
+
+    quantidade = st.number_input(
+        "Tentativas por cliente",
+        min_value=1, max_value=10, value=1,
+        key=f"{prefixo}_quantidade",
+    )
+
+    etapas = []
+
+    for numero in range(1, int(quantidade) + 1):
+        with st.container(border=True):
+            st.markdown(f"**Mensagem {numero}**")
+
+            modelo = st.selectbox(
+                "Escolher mensagem",
+                [None, *ativos],
+                format_func=lambda n: (
+                    "Escrever mensagem personalizada"
+                    if n is None
+                    else f"Modelo {n} - {ativos[n]['texto'][:45]}"
+                ),
+                key=f"{prefixo}_modelo_{numero}",
+            )
+
+            if modelo is None:
+                mensagem = st.text_area(
+                    "Mensagem",
+                    max_chars=4000,
+                    height=110,
+                    key=f"{prefixo}_texto_{numero}",
+                    placeholder="Digite sua mensagem...",
+                ).strip()
+            else:
+                mensagem = ativos[modelo]["texto"]
+                st.write(mensagem)
+
+            minutos = 1
+
+            if numero > 1:
+                a, b = st.columns(2)
+                unidade = b.selectbox(
+                    "Unidade",
+                    list(UNIDADES),
+                    index=2,
+                    key=f"{prefixo}_unidade_{numero}",
+                )
+                fator = UNIDADES[unidade]
+                espera = a.number_input(
+                    "Espera apos o envio anterior",
+                    min_value=1,
+                    max_value=43200 // fator,
+                    value=1,
+                    key=f"{prefixo}_espera_{numero}_{unidade}",
+                )
+                minutos = int(espera) * fator
+
+            etapas.append({
+                "modelo": modelo,
+                "intervalo_minutos": minutos,
+                "texto_confirmado": mensagem,
+            })
+
+    st.divider()
+    st.markdown("### 3. Programar envio")
+
+    agora = datetime.now(fuso)
+    sugestao = agora + timedelta(hours=3)
+
+    a, b = st.columns(2)
+
+    data = a.date_input(
+        "Data do primeiro envio",
+        value=sugestao.date(),
+        min_value=agora.date(),
+        format="DD/MM/YYYY",
+        key=f"{prefixo}_data",
+    )
+
+    hora = b.time_input(
+        "Horario do primeiro envio",
+        value=sugestao.time().replace(second=0, microsecond=0),
+        step=60,
+        key=f"{prefixo}_hora",
+    )
+
+    escolhido = datetime.combine(data, hora, tzinfo=fuso)
+    primeiro_envio = escolhido.isoformat()
+
+    st.caption(f"Fuso horario: {config['fuso_horario']}")
+
+    valido = escolhido > agora
+
+    if not valido:
+        st.warning("Escolha uma data e horario futuros.")
+
+    st.divider()
+    st.markdown("### Resumo do agendamento")
+
+    a, b, c = st.columns(3)
+    a.metric("Clientes", len(ids))
+    b.metric("Tentativas", int(quantidade))
+    c.metric("Total previsto", len(ids) * int(quantidade))
+
+    st.write(
+        f"Primeiro envio: {escolhido.strftime('%d/%m/%Y %H:%M')}"
+    )
+    st.caption(
+        "Envio pelo WhatsApp comercial do responsavel. "
+        "Respostas e descadastramentos interrompem a sequencia."
+    )
+
+    assinatura = sha256(
+        json.dumps(
+            [
+                ids, etapas, primeiro_envio,
+                {i: conexoes_escolhidas.get(i) for i in ids},
+            ], sort_keys=True
+        ).encode()
+    ).hexdigest()[:16]
+
+    consentimento = st.checkbox(
+        "Confirmo que os clientes autorizaram o contato comercial.",
+        key=f"{prefixo}_consentimento_{assinatura}",
+    )
+
+    pronto = (
+        bool(ids)
+        and valido
+        and consentimento
+        and all(e["texto_confirmado"].strip() for e in etapas)
+    )
+
+    if st.button(
+        "Confirmar agendamento",
+        type="primary",
+        width="stretch",
+        disabled=not pronto,
+        key=f"{prefixo}_confirmar",
+    ):
+        try:
+            _prever_agendamento(
+                empresa_id,
+                [e["intervalo_minutos"] for e in etapas],
+                primeiro_envio,
+            )
+
+            resultado = _enviar_agendamento(
+                empresa_id, ids, etapas, primeiro_envio,
+                {i: conexoes_escolhidas[i] for i in ids
+                 if i in conexoes_escolhidas},
+            )
+
+        except ValueError as erro:
+            st.warning(str(erro))
+        except requests.RequestException:
+            st.error(
+                "Nao foi possivel confirmar o agendamento. "
+                "Consulte o historico antes de tentar novamente."
+            )
+        else:
+            st.session_state[f"{prefixo}_resultado"] = resultado
+            st.rerun()

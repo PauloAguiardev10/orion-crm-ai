@@ -45,8 +45,15 @@ def _conversa_ctwa_confirmada(conversa: Conversa) -> bool:
 
 def contato_descadastrado(db, conversa: Conversa) -> bool:
     mesma_identidade = [Conversa.identificador == conversa.identificador]
+
     if conversa.cliente_id is not None:
         mesma_identidade.append(Conversa.cliente_id == conversa.cliente_id)
+
+    telefone = (conversa.telefone or "").strip()
+
+    if telefone and telefone.isascii() and telefone.isdigit() and 10 <= len(telefone) <= 15:
+        mesma_identidade.append(Conversa.telefone == telefone)
+        mesma_identidade.append(Conversa.identificador == f"{telefone}@c.us")
     return db.query(Conversa.id).filter(
         Conversa.empresa_id == conversa.empresa_id, Conversa.canal == "whatsapp",
         Conversa.followup_descadastrado_em.isnot(None), or_(*mesma_identidade),

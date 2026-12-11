@@ -64,6 +64,16 @@ def consultar_destinatario_followup(
     if conversa is None:
         return None, "conversa_nao_encontrada"
 
+    if agendamento.modalidade == "manual":
+        from app.services.followup_manual import verificar_manual
+
+        permitido, motivo = verificar_manual(db, agendamento)
+
+        if not permitido:
+            return None, motivo
+
+        return conversa.identificador, "destinatario_validado"
+
     return validar_destinatario_followup(
         empresa_id=empresa_id,
         empresa_agendamento_id=agendamento.empresa_id,

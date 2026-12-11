@@ -5,10 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.models.models import Empresa, FollowupConfiguracao, FollowupModeloMensagem
+from app.models.models import Empresa, FollowupConfiguracao, FollowupModeloMensagem, FollowupAgendamento, Lead, Conversa, ConexaoCanal
 from app.services.followup_dependencia_api import exigir_usuario_api, obter_db_api
 from app.services.followup_manual import (
     _agendar_data,
+    vendedor_responsavel,
+    vinculo_comercial_manual_valido,
+    responsavel_comercial_manual,
+    listar_conexoes_comerciais_manual,
+    selecionar_conexao_comercial_manual,
     criar_agendamento_manual,
     validar_primeiro_envio_manual,
 )
@@ -26,6 +31,7 @@ class EtapaManual(BaseModel):
 class AgendarManual(BaseModel):
     empresa_id: int = Field(gt=0)
     leads: list[int] = Field(min_length=1, max_length=500)
+    conexoes: dict[int, Annotated[int, Field(gt=0)]] = Field(default_factory=dict, max_length=500)
     etapas: list[EtapaManual] = Field(min_length=1, max_length=10)
     contato_autorizado: bool
     primeiro_envio_em: datetime | None = None
@@ -34,6 +40,7 @@ class AgendarManual(BaseModel):
 class ConsultarManual(BaseModel):
     empresa_id: int = Field(gt=0)
     leads: list[int] = Field(min_length=1, max_length=500)
+    conexoes: dict[int, Annotated[int, Field(gt=0)]] = Field(default_factory=dict, max_length=500)
 
 
 class PreverManual(BaseModel):
@@ -74,11 +81,58 @@ def validar_empresa_manual(db, identidade, empresa_id):
     empresa_login = identidade["empresa_id"]
     if (
         nivel == "orion_admin" or
-        nivel in {"admin_empresa", "parceiro_admin"} and empresa_login == empresa_id or
+        nivel in {"admin_empresa", "parceiro_admin", "vendedor"} and empresa_login == empresa_id or
         nivel == "parceiro_admin" and empresa.parceiro_id == empresa_login
     ):
         return
     raise HTTPException(403, "Empresa não autorizada.")
+
+
+def validar_agendamento_vendedor(db, identidade, empresa_id, agendamento_id):
+    if identidade["nivel"] != "vendedor":
+        return
+
+    agendamento = db.query(FollowupAgendamento).filter_by(
+        id=agendamento_id,
+        empresa_id=empresa_id,
+        modalidade="manual",
+    ).first()
+
+    if agendamento is not None:
+        conversa = db.query(Conversa).filter_by(
+            id=agendamento.conversa_id,
+            empresa_id=empresa_id,
+        ).with_for_update().first()
+
+        lead = db.query(Lead).filter_by(
+            id=agendamento.lead_id,
+            empresa_id=empresa_id,
+        ).with_for_update().first()
+
+        conexao = db.query(ConexaoCanal).filter_by(
+            id=agendamento.conexao_manual_id,
+            empresa_id=empresa_id,
+            sofia_institucional=False,
+        ).first()
+
+        if (
+            lead and conversa and conexao
+            and vinculo_comercial_manual_valido(db, lead, conversa)
+        ):
+            responsavel = responsavel_comercial_manual(db, lead)
+            if (
+                conexao.especialista_id == responsavel
+                and conversa.conexao_canal_id == conexao.id
+                and vendedor_responsavel(
+                    db,
+                    empresa_id=empresa_id,
+                    usuario_id=identidade["usuario_id"],
+                    especialista_id=responsavel,
+                )
+            ):
+                return
+
+    raise HTTPException(403, "Agendamento nao autorizado.")
 
 
 @router.post("/previsao")
@@ -108,6 +162,72 @@ def prever_agendamento_manual(
     return {"horarios": horarios, "fuso": config.fuso_horario}
 
 
+@router.post("/conexoes")
+def consultar_conexoes_comerciais(
+    dados: ConsultarManual,
+    identidade: dict = Depends(exigir_usuario_api),
+    db: Session = Depends(obter_db_api),
+):
+    validar_empresa_manual(db, identidade, dados.empresa_id)
+
+    resultados = {}
+
+    for lead_id in dict.fromkeys(dados.leads):
+        lead = db.query(Lead).filter_by(
+            id=lead_id,
+            empresa_id=dados.empresa_id,
+        ).first()
+
+        if lead is None:
+            continue
+
+        responsavel = responsavel_comercial_manual(db, lead)
+
+        if identidade["nivel"] == "vendedor":
+            if not vendedor_responsavel(
+                db,
+                empresa_id=dados.empresa_id,
+                usuario_id=identidade["usuario_id"],
+                especialista_id=responsavel,
+            ):
+                continue
+
+        original = None
+
+        if lead.conversa_id is not None:
+            original = db.query(Conversa).filter_by(
+                id=lead.conversa_id,
+                empresa_id=dados.empresa_id,
+            ).first()
+
+        conexoes = listar_conexoes_comerciais_manual(
+            db,
+            empresa_id=dados.empresa_id,
+            especialista_id=responsavel,
+        )
+
+        preferida, _ = selecionar_conexao_comercial_manual(
+            db,
+            empresa_id=dados.empresa_id,
+            especialista_id=responsavel,
+            conversa_original=original,
+        )
+
+        resultados[lead_id] = {
+            "responsavel_id": responsavel,
+            "preferida_id": preferida.id if preferida else None,
+            "conexoes": [
+                {
+                    "id": conexao.id,
+                    "nome": conexao.nome_conexao or f"WhatsApp #{conexao.id}",
+                }
+                for conexao in conexoes
+            ],
+        }
+
+    return resultados
+
+
 @router.post("/elegibilidade")
 def consultar_elegibilidade(
     dados: ConsultarManual,
@@ -119,6 +239,8 @@ def consultar_elegibilidade(
         lead_id: criar_agendamento_manual(
             db, empresa_id=dados.empresa_id, lead_id=lead_id, operador_id=identidade["usuario_id"],
             plano=[{"intervalo_minutos": 1}], somente_consulta=True,
+            restringir_carteira=identidade["nivel"] == "vendedor",
+            conexao_id=dados.conexoes.get(lead_id),
         )[1] for lead_id in dict.fromkeys(dados.leads)
     }
 
@@ -188,10 +310,15 @@ def agendar(
             registro, motivo = criar_agendamento_manual(
                 db, empresa_id=dados.empresa_id, lead_id=lead_id,
                 operador_id=identidade["usuario_id"], plano=plano,
+                restringir_carteira=identidade["nivel"] == "vendedor",
                 primeiro_envio_em=dados.primeiro_envio_em,
+                conexao_id=dados.conexoes.get(lead_id),
             )
             agendamento_id = registro.id if registro else None
-            db.commit()
+            if registro is not None:
+                db.commit()
+            else:
+                db.rollback()
         except Exception:
             db.rollback()
             raise
@@ -221,6 +348,7 @@ def cancelar_agendamentos(
 
     for agendamento_id in sorted(set(dados.agendamentos)):
         try:
+            validar_agendamento_vendedor(db, identidade, dados.empresa_id, agendamento_id)
             sucesso, motivo = cancelar_agendamento_followup(
                 db,
                 empresa_id=dados.empresa_id,
@@ -258,6 +386,7 @@ def reagendar_agendamento(
     validar_empresa_manual(db, identidade, dados.empresa_id)
 
     try:
+        validar_agendamento_vendedor(db, identidade, dados.empresa_id, dados.agendamento_id)
         sucesso, motivo = reagendar_followup(
             db,
             empresa_id=dados.empresa_id,
@@ -308,6 +437,7 @@ def pausar_manual(
     )
 
     try:
+        validar_agendamento_vendedor(db, identidade, dados.empresa_id, dados.agendamento_id)
         sucesso, situacao = pausar_agendamento_followup(
             db,
             empresa_id=dados.empresa_id,
@@ -346,6 +476,7 @@ def retomar_manual(
     )
 
     try:
+        validar_agendamento_vendedor(db, identidade, dados.empresa_id, dados.agendamento_id)
         sucesso, situacao = retomar_agendamento_followup(
             db,
             empresa_id=dados.empresa_id,

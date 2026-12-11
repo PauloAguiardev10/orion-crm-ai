@@ -75,6 +75,12 @@ def processar_resposta_cliente_followup(db, *, mensagem, criado_em_origem=None) 
         ).with_for_update().first()
         if conversa is not None:
             conversa.followup_descadastrado_em = datetime.now(timezone.utc)
+        cancelar_followups_pendentes_por_resposta(
+            db,
+            empresa_id=mensagem.empresa_id,
+            conversa_id=mensagem.conversa_id,
+            modalidade="manual",
+        )
         cancelar_followups_pendentes_por_resposta(db, empresa_id=mensagem.empresa_id, conversa_id=mensagem.conversa_id)
     else:
         cancelar_followups_pendentes_por_resposta(
@@ -147,13 +153,48 @@ def cancelar_followups_pendentes_por_resposta(
     if conversa is None:
         return 0
 
-    agendamentos = (
-        db.query(FollowupAgendamento)
-        .filter(
-            FollowupAgendamento.empresa_id == empresa_id,
-            FollowupAgendamento.conversa_id == conversa_id,
-            FollowupAgendamento.status.in_(("pendente", "processando", "pausado")),
+    from app.models.models import Lead
+
+    vinculo = FollowupAgendamento.conversa_id == conversa_id
+
+    if modalidade == "manual":
+        cliente_id = conversa.cliente_id
+
+        if cliente_id is not None:
+            conversas_cliente = db.query(Conversa.id).filter(
+                Conversa.empresa_id == empresa_id,
+                Conversa.cliente_id == cliente_id,
+            )
+
+            leads_cliente = db.query(Lead.id).filter(
+                Lead.empresa_id == empresa_id,
+                (
+                    (Lead.cliente_id == cliente_id)
+                    | Lead.conversa_id.in_(conversas_cliente)
+                ),
+            )
+
+            vinculo = (
+                vinculo
+                | FollowupAgendamento.conversa_id.in_(conversas_cliente)
+                | FollowupAgendamento.lead_id.in_(leads_cliente)
+            )
+
+    consulta = db.query(FollowupAgendamento).filter(
+        FollowupAgendamento.empresa_id == empresa_id,
+        vinculo,
+        FollowupAgendamento.status.in_(
+            ("pendente", "processando", "pausado")
+        ),
+    )
+
+    if modalidade is not None:
+        consulta = consulta.filter(
+            FollowupAgendamento.modalidade == modalidade
         )
+
+    agendamentos = (
+        consulta.order_by(FollowupAgendamento.id)
         .with_for_update()
         .all()
     )

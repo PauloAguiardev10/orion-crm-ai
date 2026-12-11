@@ -539,7 +539,496 @@ class FollowupManualTest(unittest.TestCase):
                 motivo, "limite_tentativas_atingido"
             )
 
+    def test_manual_cliente_sem_conversa(self):
+        from unittest.mock import patch
+        from app.models.models import Cliente, Conversa
+        from app.services.followup_consulta_destinatario_service import (
+            consultar_destinatario_followup,
+        )
+
+        with self.sessoes() as db:
+            lead, conexao, config, plano = self.preparar_manual(db)
+
+            cliente = Cliente(
+                empresa_id=self.empresa,
+                nome="Cliente antigo teste",
+                telefone="5585999990001",
+            )
+            db.add(cliente)
+            db.flush()
+
+            lead.cliente_id = cliente.id
+            lead.conversa_id = None
+            lead.status = "Ganho"
+            db.flush()
+
+            quantidade = db.query(Conversa).filter_by(
+                empresa_id=self.empresa,
+            ).count()
+
+            with patch(
+                "app.services.central_whatsapp_contatos.identificar_telefone_waha",
+                return_value="5585999990001@c.us",
+            ) as identificar:
+
+                item, motivo = criar_agendamento_manual(
+                    db,
+                    empresa_id=self.empresa,
+                    lead_id=lead.id,
+                    operador_id=1,
+                    plano=plano,
+                    somente_consulta=True,
+                )
+
+                self.assertIsNone(item)
+                self.assertEqual(motivo, "elegivel_manual")
+                identificar.assert_not_called()
+
+                self.assertEqual(
+                    db.query(Conversa).filter_by(
+                        empresa_id=self.empresa,
+                    ).count(),
+                    quantidade,
+                )
+
+                item, motivo = self.criar_manual(
+                    db, lead, plano,
+                    datetime.now(timezone.utc) + timedelta(hours=2),
+                )
+
+                self.assertEqual(motivo, "agendado")
+                self.assertIsNotNone(item)
+
+                identificar.assert_called_once_with(
+                    conexao.sessao_waha, cliente.telefone,
+                )
+
+            conversa = db.query(Conversa).filter_by(
+                id=item.conversa_id,
+                empresa_id=self.empresa,
+            ).one()
+
+            self.assertEqual(conversa.cliente_id, cliente.id)
+            self.assertEqual(conversa.conexao_canal_id, conexao.id)
+            self.assertEqual(item.conexao_manual_id, conexao.id)
+            self.assertIsNone(lead.conversa_id)
+
+            self.assertEqual(
+                consultar_destinatario_followup(
+                    db,
+                    empresa_id=self.empresa,
+                    agendamento_id=item.id,
+                ),
+                ("5585999990001@c.us", "destinatario_validado"),
+            )
+
+    def test_manual_preserva_conversa_original(self):
+        from unittest.mock import patch
+        from app.models.models import Cliente, Conversa
+
+        with self.sessoes() as db:
+            lead, conexao, config, plano = self.preparar_manual(db)
+
+            original = db.query(Conversa).filter_by(
+                id=lead.conversa_id,
+                empresa_id=self.empresa,
+            ).one()
+
+            cliente = Cliente(
+                empresa_id=self.empresa,
+                nome="Cliente com historico",
+                telefone="5585999990002",
+            )
+            db.add(cliente)
+            db.flush()
+
+            lead.cliente_id = cliente.id
+            original.cliente_id = cliente.id
+            original.conexao_canal_id = None
+            original_id = original.id
+            db.flush()
+
+            with patch(
+                "app.services.central_whatsapp_contatos.identificar_telefone_waha",
+                return_value="5585999990002@c.us",
+            ):
+                item, motivo = self.criar_manual(
+                    db, lead, plano,
+                    datetime.now(timezone.utc) + timedelta(hours=2),
+                )
+
+            self.assertEqual(motivo, "agendado")
+            self.assertIsNotNone(item)
+            self.assertNotEqual(item.conversa_id, original_id)
+            self.assertEqual(lead.conversa_id, original_id)
+            self.assertIsNone(original.conexao_canal_id)
+            self.assertEqual(item.conexao_manual_id, conexao.id)
+
+
+    def test_manual_duplicidade_mesmo_cliente(self):
+        from unittest.mock import patch
+        from app.models.models import Cliente
+
+        with self.sessoes() as db:
+            lead1, conexao, config, plano = self.preparar_manual(db)
+
+            cliente = Cliente(
+                empresa_id=self.empresa,
+                nome="Cliente duplicidade teste",
+                telefone="5585999990003",
+            )
+            db.add(cliente)
+            db.flush()
+
+            lead1.cliente_id = cliente.id
+            lead1.conversa_id = None
+
+            lead2 = self.nova_lead(
+                db,
+                anuncio=False,
+                conexao_canal_id=conexao.id,
+            )
+
+            lead2.cliente_id = cliente.id
+            lead2.conversa_id = None
+            lead2.especialista_id = lead1.especialista_id
+            db.flush()
+
+            data = datetime.now(timezone.utc) + timedelta(hours=2)
+
+            with patch(
+                "app.services.central_whatsapp_contatos.identificar_telefone_waha",
+                return_value="5585999990003@c.us",
+            ) as identificar:
+
+                item1, motivo1 = self.criar_manual(
+                    db, lead1, plano, data,
+                )
+
+                self.assertEqual(motivo1, "agendado")
+                self.assertIsNotNone(item1)
+
+                db.flush()
+
+                item2, motivo2 = self.criar_manual(
+                    db, lead2, plano, data,
+                )
+
+                self.assertIsNone(item2)
+                self.assertEqual(
+                    motivo2,
+                    "sequencia_ativa_ou_inconclusiva",
+                )
+
+                identificar.assert_called_once()
+
+
+    def test_manual_selecao_conexao_comercial(self):
+        from app.models.models import ConexaoCanal
+        from app.services.followup_manual import (
+            listar_conexoes_comerciais_manual,
+            selecionar_conexao_comercial_manual,
+        )
+
+        with self.sessoes() as db:
+            lead, conexao, config, plano = self.preparar_manual(db)
+
+            responsavel = lead.especialista_id
+
+            def nova_conexao(nome, institucional=False):
+                item = ConexaoCanal(
+                    empresa_id=self.empresa,
+                    especialista_id=responsavel,
+                    provedor="waha",
+                    canal="whatsapp",
+                    ativo=True,
+                    operacao_suspensa=False,
+                    pareamento_waha_pendente=False,
+                    sofia_institucional=institucional,
+                    nome_conexao=nome,
+                    sessao_waha=nome,
+                )
+                db.add(item)
+                db.flush()
+                return item
+
+            segunda = nova_conexao("comercial-teste-2")
+            sofia = nova_conexao("sofia-teste", True)
+            suspensa = nova_conexao("suspensa-teste")
+            suspensa.operacao_suspensa = True
+            db.flush()
+
+            opcoes = listar_conexoes_comerciais_manual(
+                db,
+                empresa_id=self.empresa,
+                especialista_id=responsavel,
+            )
+
+            self.assertEqual(
+                {c.id for c in opcoes},
+                {conexao.id, segunda.id},
+            )
+
+            item, motivo = selecionar_conexao_comercial_manual(
+                db,
+                empresa_id=self.empresa,
+                especialista_id=responsavel,
+            )
+
+            self.assertIsNone(item)
+            self.assertEqual(motivo, "selecionar_conexao_comercial")
+
+            item, motivo = selecionar_conexao_comercial_manual(
+                db,
+                empresa_id=self.empresa,
+                especialista_id=responsavel,
+                conexao_id=segunda.id,
+            )
+
+            self.assertEqual(item.id, segunda.id)
+            self.assertEqual(motivo, "conexao_comercial_validada")
+
+            for bloqueada in (sofia.id, suspensa.id, 2147483647):
+                item, motivo = selecionar_conexao_comercial_manual(
+                    db,
+                    empresa_id=self.empresa,
+                    especialista_id=responsavel,
+                    conexao_id=bloqueada,
+                )
+
+                self.assertIsNone(item)
+                self.assertEqual(
+                    motivo,
+                    "conexao_comercial_nao_autorizada",
+                )
+
+
+    def test_manual_agendamentos_concorrentes(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from sqlalchemy.orm import sessionmaker
+        from app.models.models import (
+            Empresa, Cliente, Mensagem, FollowupModeloMensagem,
+        )
+        from unittest.mock import patch
+
+        sessoes = sessionmaker(
+            bind=self.engine, autoflush=False
+        )
+
+        with sessoes.begin() as db:
+            empresa_id = self.criar_empresa(db)
+
+        def limpar():
+            with sessoes.begin() as db:
+                for modelo in (
+                    FollowupAgendamento,
+                    Mensagem,
+                    base.Lead,
+                    Conversa,
+                    Cliente,
+                    ConexaoCanal,
+                    Especialista,
+                    FollowupModeloMensagem,
+                    FollowupConfiguracao,
+                ):
+                    db.query(modelo).filter_by(
+                        empresa_id=empresa_id
+                    ).delete()
+
+                db.query(Empresa).filter_by(
+                    id=empresa_id
+                ).delete()
+
+        self.addCleanup(limpar)
+
+        empresa_anterior = self.empresa
+
+        try:
+            self.empresa = empresa_id
+
+            with sessoes.begin() as db:
+                lead1, conexao, config, plano = self.preparar_manual(db)
+
+                cliente = Cliente(
+                    empresa_id=empresa_id,
+                    nome="Cliente concorrencia",
+                    telefone="5585999990004",
+                )
+
+                db.add(cliente)
+                db.flush()
+
+                lead2 = self.nova_lead(
+                    db,
+                    anuncio=False,
+                    conexao_canal_id=conexao.id,
+                )
+
+                for lead in (lead1, lead2):
+                    lead.cliente_id = cliente.id
+                    lead.especialista_id = conexao.especialista_id
+                    lead.conversa_id = None
+
+                ids = [lead1.id, lead2.id]
+
+                db.flush()
+
+        finally:
+            self.empresa = empresa_anterior
+
+        inicio = Barrier(2, timeout=10)
+
+        data = (
+            datetime.now(timezone.utc) + timedelta(days=1)
+        ).replace(hour=12, minute=0, second=0, microsecond=0)
+
+        def agendar(lead_id):
+            with sessoes.begin() as db:
+                db.connection().exec_driver_sql(
+                    "SET LOCAL lock_timeout = '10s'"
+                )
+
+                inicio.wait()
+
+                item, motivo = criar_agendamento_manual(
+                    db,
+                    empresa_id=empresa_id,
+                    lead_id=lead_id,
+                    operador_id=1,
+                    plano=plano,
+                    primeiro_envio_em=data,
+                )
+
+                return motivo
+
+        with patch(
+            "app.services.central_whatsapp_contatos.identificar_telefone_waha",
+            return_value="5585999990004@c.us",
+        ):
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                futuros = [
+                    workers.submit(agendar, lead_id)
+                    for lead_id in ids
+                ]
+
+                resultados = [
+                    futuro.result(timeout=30)
+                    for futuro in futuros
+                ]
+
+        self.assertCountEqual(
+            resultados,
+            ["agendado", "sequencia_ativa_ou_inconclusiva"],
+        )
+
+        with sessoes() as db:
+            self.assertEqual(
+                db.query(FollowupAgendamento).filter_by(
+                    empresa_id=empresa_id
+                ).count(),
+                1,
+            )
+
+
     def test_manual_isolamento_empresa(self):
+        with self.sessoes() as db:
+            lead, conexao, config, plano = self.preparar_manual(db)
+
+            item, motivo = criar_agendamento_manual(
+                db,
+                empresa_id=self.outra_empresa,
+                lead_id=lead.id,
+                operador_id=1,
+                plano=plano,
+                primeiro_envio_em=(
+                    datetime.now(timezone.utc) + timedelta(hours=2)
+                ),
+            )
+
+            self.assertIsNone(item)
+            self.assertEqual(motivo, "lead_sem_conversa_valida")
+
+    def test_manual_resposta_em_outra_conversa(self):
+        from app.models.models import Cliente
+        from app.services.followup_processamento_service import (
+            cancelar_followups_pendentes_por_resposta,
+        )
+
+        with self.sessoes() as db:
+            lead, conexao, config, plano = self.preparar_manual(db)
+
+            cliente = Cliente(
+                empresa_id=self.empresa,
+                nome="Cliente teste cancelamento",
+                telefone="5585999990003",
+            )
+
+            db.add(cliente)
+            db.flush()
+
+            original = db.get(Conversa, lead.conversa_id)
+            original.cliente_id = cliente.id
+            lead.cliente_id = cliente.id
+
+            outra = Conversa(
+                empresa_id=self.empresa,
+                cliente_id=cliente.id,
+                especialista_id=lead.especialista_id,
+                conexao_canal_id=conexao.id,
+                canal="whatsapp",
+                identificador="5585999990003@c.us",
+                telefone="5585999990003",
+                nome="Cliente teste cancelamento",
+                etapa="inicio",
+                status_atendimento="em_atendimento_humano",
+                humano_assumiu=True,
+                historico="",
+            )
+
+            db.add(outra)
+            db.flush()
+
+            data = (
+                datetime.now(timezone.utc) + timedelta(days=1)
+            ).replace(hour=12, minute=0, second=0, microsecond=0)
+
+            item, motivo = self.criar_manual(
+                db, lead, plano, data
+            )
+
+            self.assertIsNotNone(item, motivo)
+
+            db.flush()
+
+            cancelados = cancelar_followups_pendentes_por_resposta(
+                db,
+                empresa_id=self.empresa,
+                conversa_id=outra.id,
+                modalidade="manual",
+                resposta_em=item.entrada_lead_em - timedelta(seconds=1),
+            )
+
+            self.assertEqual(cancelados, 0)
+            self.assertEqual(item.status, "pendente")
+
+            item.status = "pausado"
+            db.flush()
+
+            cancelados = cancelar_followups_pendentes_por_resposta(
+                db,
+                empresa_id=self.empresa,
+                conversa_id=outra.id,
+                modalidade="manual",
+                resposta_em=item.entrada_lead_em + timedelta(seconds=1),
+            )
+
+            self.assertEqual(cancelados, 1)
+            self.assertEqual(item.status, "cancelado")
+            self.assertIsNotNone(item.cancelado_em)
+
+
+
         with self.sessoes() as db:
             lead, conexao, config, plano = self.preparar_manual(db)
 
@@ -823,6 +1312,304 @@ class FollowupApiTest(unittest.TestCase):
                     )
 
                     self.assertEqual(resposta.status_code, 422)
+
+
+    def test_api_vendedor_carteira_e_gestor(self):
+        with self.sessoes() as db:
+            lead_a, conexao_a, config, plano = self.preparar_manual(db)
+            lead_b, conexao_b, _, _ = self.preparar_manual(db)
+
+            from sqlalchemy import text
+
+            def criar_vendedor(nome):
+                return db.execute(
+                    text("""
+                        INSERT INTO usuarios (
+                            empresa_id, nome, email,
+                            senha_hash, nivel, status
+                        )
+                        VALUES (
+                            :empresa_id, :nome, :email,
+                            :senha_hash, 'vendedor', 'ativo'
+                        )
+                        RETURNING id
+                    """),
+                    {
+                        "empresa_id": self.empresa,
+                        "nome": nome,
+                        "email": f"teste-{uuid4()}@example.invalid",
+                        "senha_hash": "hash-ficticio-homologacao",
+                    },
+                ).scalar_one()
+
+            vendedor_a = criar_vendedor("Vendedor A")
+            vendedor_b = criar_vendedor("Vendedor B")
+
+            for lead, conexao, vendedor in (
+                (lead_a, conexao_a, vendedor_a),
+                (lead_b, conexao_b, vendedor_b),
+            ):
+                especialista = db.query(Especialista).filter_by(
+                    empresa_id=self.empresa,
+                    usuario_id=vendedor,
+                ).one()
+
+                lead.especialista_id = especialista.id
+                conexao.especialista_id = especialista.id
+
+                conversa_vendedor = db.get(
+                    Conversa, lead.conversa_id
+                )
+                conversa_vendedor.especialista_id = especialista.id
+
+            db.flush()
+
+            conversa = db.get(Conversa, lead_a.conversa_id)
+            conversa.humano_assumiu = True
+
+            id_a = lead_a.id
+            id_b = lead_b.id
+            conexao_a_id = conexao_a.id
+            conexao_b_id = conexao_b.id
+
+            data = (
+                datetime.now(timezone.utc) + timedelta(days=1)
+            ).replace(hour=12, minute=0, second=0, microsecond=0)
+
+            db.commit()
+
+            with self.preparar_api(db) as client:
+                self.identidade.update(
+                    nivel="vendedor", usuario_id=vendedor_a
+                )
+
+                resposta = client.post(
+                    "/api/followup/manual/elegibilidade",
+                    json={
+                        "empresa_id": self.empresa,
+                        "leads": [id_a, id_b],
+                    },
+                )
+
+                self.assertEqual(resposta.status_code, 200, resposta.text)
+                motivos = resposta.json()
+
+                self.assertEqual(
+                    motivos[str(id_a)], "elegivel_manual"
+                )
+                self.assertEqual(
+                    motivos[str(id_b)], "cliente_fora_da_carteira"
+                )
+
+                resposta = client.post(
+                    "/api/followup/manual/conexoes",
+                    json={
+                        "empresa_id": self.empresa,
+                        "leads": [id_a, id_b],
+                    },
+                )
+
+                self.assertEqual(
+                    resposta.status_code, 200, resposta.text
+                )
+
+                conexoes = resposta.json()
+
+                self.assertIn(str(id_a), conexoes)
+                self.assertNotIn(str(id_b), conexoes)
+
+                self.assertEqual(
+                    {c["id"] for c in conexoes[str(id_a)]["conexoes"]},
+                    {conexao_a_id},
+                )
+
+                resposta = client.post(
+                    "/api/followup/manual/elegibilidade",
+                    json={
+                        "empresa_id": self.empresa,
+                        "leads": [id_a],
+                        "conexoes": {str(id_a): conexao_b_id},
+                    },
+                )
+
+                self.assertEqual(
+                    resposta.status_code, 200, resposta.text
+                )
+
+                self.assertEqual(
+                    resposta.json()[str(id_a)],
+                    "conexao_comercial_nao_autorizada",
+                )
+
+                payload = {
+                    "empresa_id": self.empresa,
+                    "leads": [id_a, id_b],
+                    "etapas": [{
+                        "intervalo_minutos": 180,
+                        "texto_confirmado": "Teste carteira comercial",
+                    }],
+                    "contato_autorizado": True,
+                    "primeiro_envio_em": data.isoformat(),
+                }
+
+                resposta = client.post(
+                    "/api/followup/manual/agendar",
+                    json=payload,
+                )
+
+                self.assertEqual(resposta.status_code, 200, resposta.text)
+
+                resultados = {
+                    r["lead_id"]: r
+                    for r in resposta.json()["resultados"]
+                }
+
+                self.assertEqual(resultados[id_a]["situacao"], "agendado")
+                self.assertIsNone(resultados[id_b]["agendamento_id"])
+
+                agendamento_a = resultados[id_a]["agendamento_id"]
+                item_a = db.get(FollowupAgendamento, agendamento_a)
+
+                self.assertEqual(item_a.conexao_manual_id, conexao_a_id)
+                self.assertEqual(item_a.operador_manual_id, vendedor_a)
+
+                self.identidade.update(
+                    nivel="admin_empresa", usuario_id=1
+                )
+
+                resposta = client.post(
+                    "/api/followup/manual/conexoes",
+                    json={
+                        "empresa_id": self.empresa,
+                        "leads": [id_a, id_b],
+                    },
+                )
+
+                self.assertEqual(
+                    resposta.status_code, 200, resposta.text
+                )
+
+                conexoes = resposta.json()
+
+                self.assertEqual(
+                    {c["id"] for c in conexoes[str(id_a)]["conexoes"]},
+                    {conexao_a_id},
+                )
+
+                self.assertEqual(
+                    {c["id"] for c in conexoes[str(id_b)]["conexoes"]},
+                    {conexao_b_id},
+                )
+
+                payload["conexoes"] = {str(id_b): conexao_b_id}
+
+                payload["leads"] = [id_b]
+
+                resposta = client.post(
+                    "/api/followup/manual/agendar",
+                    json=payload,
+                )
+
+                self.assertEqual(resposta.status_code, 200, resposta.text)
+                resultado = resposta.json()["resultados"][0]
+                self.assertEqual(resultado["situacao"], "agendado")
+
+                agendamento_b = resultado["agendamento_id"]
+                item_b = db.get(FollowupAgendamento, agendamento_b)
+
+                self.assertEqual(item_b.conexao_manual_id, conexao_b_id)
+
+                self.identidade.update(
+                    nivel="vendedor", usuario_id=vendedor_a
+                )
+
+                resposta = client.post(
+                    "/api/followup/manual/cancelar",
+                    json={
+                        "empresa_id": self.empresa,
+                        "agendamentos": [agendamento_b],
+                    },
+                )
+
+                if resposta.status_code == 200:
+                    self.assertFalse(
+                        resposta.json()["resultados"][0]["sucesso"]
+                    )
+                else:
+                    self.assertEqual(resposta.status_code, 403)
+
+                db.refresh(item_b)
+                self.assertEqual(item_b.status, "pendente")
+
+                nova_data = data + timedelta(days=7)
+
+                for operacao in ("reagendar", "pausar", "retomar"):
+                    payload_operacao = {
+                        "empresa_id": self.empresa,
+                        "agendamento_id": agendamento_b,
+                    }
+
+                    if operacao != "pausar":
+                        payload_operacao["nova_data"] = nova_data.isoformat()
+
+                    resposta = client.post(
+                        f"/api/followup/manual/{operacao}",
+                        json=payload_operacao,
+                    )
+
+                    self.assertEqual(
+                        resposta.status_code, 403, resposta.text
+                    )
+
+                db.refresh(item_b)
+                self.assertEqual(item_b.status, "pendente")
+                self.assertEqual(item_b.agendado_para, data)
+
+                for operacao, estado in (
+                    ("reagendar", "pendente"),
+                    ("pausar", "pausado"),
+                    ("retomar", "pendente"),
+                ):
+                    payload_operacao = {
+                        "empresa_id": self.empresa,
+                        "agendamento_id": agendamento_a,
+                    }
+
+                    if operacao != "pausar":
+                        payload_operacao["nova_data"] = nova_data.isoformat()
+
+                    resposta = client.post(
+                        f"/api/followup/manual/{operacao}",
+                        json=payload_operacao,
+                    )
+
+                    self.assertEqual(
+                        resposta.status_code, 200, resposta.text
+                    )
+                    self.assertTrue(
+                        resposta.json()["sucesso"], resposta.text
+                    )
+
+                    db.refresh(item_a)
+                    self.assertEqual(item_a.status, estado)
+                    self.assertEqual(item_a.agendado_para, nova_data)
+
+
+                resposta = client.post(
+                    "/api/followup/manual/cancelar",
+                    json={
+                        "empresa_id": self.empresa,
+                        "agendamentos": [agendamento_a],
+                    },
+                )
+
+                self.assertEqual(resposta.status_code, 200, resposta.text)
+                self.assertTrue(
+                    resposta.json()["resultados"][0]["sucesso"]
+                )
+
+                db.refresh(item_a)
+                self.assertEqual(item_a.status, "cancelado")
 
 
 if __name__ == "__main__":

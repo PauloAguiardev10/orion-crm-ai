@@ -301,11 +301,74 @@ def _historico(agendamentos, empresa_id, config, laboratorio):
 def render_followup():
     nivel = st.session_state.get("nivel")
     empresa_id = st.session_state.get("empresa_ativa_id", st.session_state.get("empresa_id"))
-    if nivel not in {"orion_admin", "parceiro_admin", "admin_empresa"}:
+    if nivel not in {"orion_admin", "parceiro_admin", "admin_empresa", "vendedor"}:
         st.error("Acesso restrito.")
         return
     if not empresa_id:
         st.warning("Selecione uma empresa para continuar.")
+        return
+
+    if nivel == "vendedor":
+        usuario_id = st.session_state.get("usuario_id")
+
+        if not usuario_id:
+            st.error("Usuario nao autenticado.")
+            return
+
+        acesso = dict(
+            empresa_id=empresa_id,
+            nivel=nivel,
+            empresa_login_id=st.session_state.get("empresa_login_id"),
+        )
+
+        acesso_carteira = dict(acesso, usuario_id=usuario_id)
+
+        try:
+            dados = carregar_configuracoes_followup(**acesso)
+            historico = listar_agendamentos_followup(**acesso_carteira)
+            ativos = listar_agendamentos_followup(
+                **acesso_carteira, somente_ativos=True
+            )
+        except PermissionError:
+            st.error("Empresa nao autorizada.")
+            return
+        except Exception:
+            st.error("Nao foi possivel carregar o Follow-up.")
+            return
+
+        config = dados["configuracao"]
+
+        st.html(Path(__file__).resolve().parents[1] / "styles/followup.css")
+
+        with st.container(key="followup_painel"):
+            st.title("Follow-up")
+            st.caption("Minha carteira de clientes")
+
+            manual, agenda, aba_historico = st.tabs([
+                "Manual (Seletivo)",
+                "Agendamentos",
+                "Hist\u00f3rico de Disparos",
+            ], key=f"followup_vendedor_{empresa_id}_{usuario_id}",
+                on_change="rerun")
+
+            with manual:
+                if manual.open:
+                    render_manual(config, dados["mensagens"], acesso)
+
+            with agenda:
+                if agenda.open:
+                    render_agendamentos(
+                        ativos, config, acesso_carteira,
+                        historico=historico,
+                    )
+
+            with aba_historico:
+                if aba_historico.open:
+                    _historico(
+                        historico, empresa_id, config,
+                        os.getenv("ORION_FOLLOWUP_LAB") == "1",
+                    )
+
         return
 
     acesso = dict(empresa_id=empresa_id, nivel=nivel, empresa_login_id=st.session_state.get("empresa_login_id"))
