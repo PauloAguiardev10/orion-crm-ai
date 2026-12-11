@@ -735,7 +735,7 @@ def render_manual(config, modelos, acesso):
         for lead in leads if lead.get("vendedor")
     })
 
-    if acesso["nivel"] == "vendedor":
+    if acesso["nivel"] in {"usuario", "vendedor"}:
         c.caption("Carteira comercial")
         c.write(", ".join(vendedores) or "Minha carteira")
         vendedor_busca = None

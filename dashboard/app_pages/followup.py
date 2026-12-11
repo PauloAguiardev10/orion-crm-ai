@@ -301,14 +301,14 @@ def _historico(agendamentos, empresa_id, config, laboratorio):
 def render_followup():
     nivel = st.session_state.get("nivel")
     empresa_id = st.session_state.get("empresa_ativa_id", st.session_state.get("empresa_id"))
-    if nivel not in {"orion_admin", "parceiro_admin", "admin_empresa", "vendedor"}:
+    if nivel not in {"orion_admin", "parceiro_admin", "admin_empresa", "usuario", "vendedor"}:
         st.error("Acesso restrito.")
         return
     if not empresa_id:
         st.warning("Selecione uma empresa para continuar.")
         return
 
-    if nivel == "vendedor":
+    if nivel in {"usuario", "vendedor"}:
         usuario_id = st.session_state.get("usuario_id")
 
         if not usuario_id:

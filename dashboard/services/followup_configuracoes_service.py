@@ -37,7 +37,7 @@ def listar_leads_followup_manual(empresa_id, *, nivel, empresa_login_id, usuario
                 WHERE l.empresa_id=%s
                   AND (%s IS FALSE OR e.usuario_id=%s)
                 ORDER BY l.criado_em DESC, l.id DESC
-            """, (int(empresa_id), nivel == 'vendedor', usuario_id))
+            """, (int(empresa_id), nivel in {"usuario", "vendedor"}, usuario_id))
             colunas = [campo[0] for campo in cursor.description]
             return [dict(zip(colunas, linha)) for linha in cursor.fetchall()]
     finally:
@@ -46,7 +46,7 @@ def listar_leads_followup_manual(empresa_id, *, nivel, empresa_login_id, usuario
 
 def listar_opcoes_followup_manual(empresa_id, *, nivel, empresa_login_id, usuario_id=None):
     validar_acesso_operacional_followup(nivel=nivel, empresa_login_id=empresa_login_id, empresa_id=empresa_id)
-    if nivel == "vendedor":
+    if nivel in {"usuario", "vendedor"}:
         registros = listar_leads_followup_manual(
             empresa_id, nivel=nivel,
             empresa_login_id=empresa_login_id,
@@ -465,7 +465,7 @@ def listar_agendamentos_followup(
         parametros = (empresa_id, limite)
 
     filtro_carteira = ""
-    if nivel == "vendedor":
+    if nivel in {"usuario", "vendedor"}:
         filtro_carteira = """
             AND a.modalidade = 'manual'
             AND especialista.usuario_id = %s
@@ -555,7 +555,7 @@ def listar_agendamentos_followup(
 
 
 def validar_acesso_operacional_followup(*, nivel, empresa_login_id, empresa_id):
-    if nivel == "vendedor":
+    if nivel in {"usuario", "vendedor"}:
         if int(empresa_id or 0) <= 0:
             raise PermissionError("Empresa invalida.")
         if int(empresa_login_id or 0) != int(empresa_id):

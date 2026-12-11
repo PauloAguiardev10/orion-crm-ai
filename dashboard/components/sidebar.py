@@ -379,7 +379,7 @@ def render_sidebar():
             "parceiro_admin",
             "admin_empresa",
         ]:
-            if nivel != "vendedor":
+            if nivel not in {"usuario", "vendedor"}:
                 menu.remove("🎯 Follow-up")
             menu.remove("📑 Relatórios")
 

@@ -1314,7 +1314,14 @@ class FollowupApiTest(unittest.TestCase):
                     self.assertEqual(resposta.status_code, 422)
 
 
+
     def test_api_vendedor_carteira_e_gestor(self):
+        self._validar_api_carteira_e_gestor("vendedor")
+
+    def test_api_usuario_carteira_e_gestor(self):
+        self._validar_api_carteira_e_gestor("usuario")
+
+    def _validar_api_carteira_e_gestor(self, perfil):
         with self.sessoes() as db:
             lead_a, conexao_a, config, plano = self.preparar_manual(db)
             lead_b, conexao_b, _, _ = self.preparar_manual(db)
@@ -1330,13 +1337,14 @@ class FollowupApiTest(unittest.TestCase):
                         )
                         VALUES (
                             :empresa_id, :nome, :email,
-                            :senha_hash, 'vendedor', 'ativo'
+                            :senha_hash, :perfil, 'ativo'
                         )
                         RETURNING id
                     """),
                     {
                         "empresa_id": self.empresa,
                         "nome": nome,
+                        "perfil": perfil,
                         "email": f"teste-{uuid4()}@example.invalid",
                         "senha_hash": "hash-ficticio-homologacao",
                     },
@@ -1380,7 +1388,7 @@ class FollowupApiTest(unittest.TestCase):
 
             with self.preparar_api(db) as client:
                 self.identidade.update(
-                    nivel="vendedor", usuario_id=vendedor_a
+                    nivel=perfil, usuario_id=vendedor_a
                 )
 
                 resposta = client.post(
@@ -1520,7 +1528,7 @@ class FollowupApiTest(unittest.TestCase):
                 self.assertEqual(item_b.conexao_manual_id, conexao_b_id)
 
                 self.identidade.update(
-                    nivel="vendedor", usuario_id=vendedor_a
+                    nivel=perfil, usuario_id=vendedor_a
                 )
 
                 resposta = client.post(

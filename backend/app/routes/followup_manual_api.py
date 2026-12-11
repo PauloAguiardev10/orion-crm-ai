@@ -81,7 +81,7 @@ def validar_empresa_manual(db, identidade, empresa_id):
     empresa_login = identidade["empresa_id"]
     if (
         nivel == "orion_admin" or
-        nivel in {"admin_empresa", "parceiro_admin", "vendedor"} and empresa_login == empresa_id or
+        nivel in {"admin_empresa", "parceiro_admin", "usuario", "vendedor"} and empresa_login == empresa_id or
         nivel == "parceiro_admin" and empresa.parceiro_id == empresa_login
     ):
         return
@@ -89,7 +89,7 @@ def validar_empresa_manual(db, identidade, empresa_id):
 
 
 def validar_agendamento_vendedor(db, identidade, empresa_id, agendamento_id):
-    if identidade["nivel"] != "vendedor":
+    if identidade["nivel"] not in {"usuario", "vendedor"}:
         return
 
     agendamento = db.query(FollowupAgendamento).filter_by(
@@ -183,7 +183,7 @@ def consultar_conexoes_comerciais(
 
         responsavel = responsavel_comercial_manual(db, lead)
 
-        if identidade["nivel"] == "vendedor":
+        if identidade["nivel"] in {"usuario", "vendedor"}:
             if not vendedor_responsavel(
                 db,
                 empresa_id=dados.empresa_id,
@@ -239,7 +239,7 @@ def consultar_elegibilidade(
         lead_id: criar_agendamento_manual(
             db, empresa_id=dados.empresa_id, lead_id=lead_id, operador_id=identidade["usuario_id"],
             plano=[{"intervalo_minutos": 1}], somente_consulta=True,
-            restringir_carteira=identidade["nivel"] == "vendedor",
+            restringir_carteira=identidade["nivel"] in {"usuario", "vendedor"},
             conexao_id=dados.conexoes.get(lead_id),
         )[1] for lead_id in dict.fromkeys(dados.leads)
     }
@@ -310,7 +310,7 @@ def agendar(
             registro, motivo = criar_agendamento_manual(
                 db, empresa_id=dados.empresa_id, lead_id=lead_id,
                 operador_id=identidade["usuario_id"], plano=plano,
-                restringir_carteira=identidade["nivel"] == "vendedor",
+                restringir_carteira=identidade["nivel"] in {"usuario", "vendedor"},
                 primeiro_envio_em=dados.primeiro_envio_em,
                 conexao_id=dados.conexoes.get(lead_id),
             )
